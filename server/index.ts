@@ -47,7 +47,9 @@ import { closeTerminalSession, createTerminalSession, terminalSessions } from '.
 
 const execFileAsync = promisify(execFile);
 
-const PORT = Number(process.env.PORT || 8787);
+// Production serves the built web app, API and WebSocket on one port.
+// Default to 3000 in production and 8787 in development (Vite proxies to 8787).
+const PORT = Number(process.env.PORT || (process.env.NODE_ENV === 'production' ? 3000 : 8787));
 const app = express();
 app.use(express.json({ limit: '40mb' }));
 
