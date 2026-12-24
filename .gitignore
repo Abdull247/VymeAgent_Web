@@ -9,3 +9,5 @@ test-demo.txt
 .env
 .env.*
 *.tsbuildinfo
+
+/projects/

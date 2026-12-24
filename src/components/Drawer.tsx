@@ -10,6 +10,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Plus,
   Search,
   Server,
   Settings,
@@ -20,7 +21,7 @@ import {
   ChevronDown,
   X,
 } from 'lucide-react';
-import type { AppMode, ChatSession } from '@shared/types';
+import type { AppMode, ChatSession, WorkspaceInfo } from '@shared/types';
 import { useStore } from '../store';
 import { ConfirmDialog, Sheet } from './ui';
 import { cn, timeAgo } from '../lib/utils';
@@ -45,6 +46,10 @@ export function Drawer({}: DrawerProps) {
   const openSettings = useStore((s) => s.openSettings);
   const health = useStore((s) => s.health);
   const showToast = useStore((s) => s.showToast);
+  const workspaces = useStore((s) => s.workspaces);
+  const switchWorkspace = useStore((s) => s.switchWorkspace);
+  const createWorkspace = useStore((s) => s.createWorkspace);
+  const deleteWorkspace = useStore((s) => s.deleteWorkspace);
 
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [searchMode, setSearchMode] = useState(false);
@@ -54,6 +59,27 @@ export function Drawer({}: DrawerProps) {
   const [renameText, setRenameText] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
   const [infoSheet, setInfoSheet] = useState<'projects' | 'connectors' | 'environments' | null>(null);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [newProjectName, setNewProjectName] = useState('');
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] = useState<WorkspaceInfo | null>(null);
+
+  const activeWorkspace = workspaces.find((w) => w.active)?.name || health?.workspaceName || 'default';
+
+  const submitNewProject = async () => {
+    const name = newProjectName.trim();
+    if (!name || creatingProject) return;
+    setCreatingProject(true);
+    try {
+      await createWorkspace(name);
+      setNewProjectOpen(false);
+      setNewProjectName('');
+    } catch {
+      /* toast shown by store */
+    } finally {
+      setCreatingProject(false);
+    }
+  };
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -176,7 +202,14 @@ export function Drawer({}: DrawerProps) {
           {/* Workspace + sessions */}
           <div className="mt-3 flex min-h-0 flex-1 flex-col">
             <div className="flex items-center justify-between px-4 pb-1">
-              <span className="font-interface text-[13px] text-[var(--vyme-muted)]">default</span>
+              <button
+                type="button"
+                onClick={() => setInfoSheet('projects')}
+                className="flex min-w-0 items-center gap-1.5 font-interface text-[13px] text-[var(--vyme-muted)] transition hover:text-[var(--vyme-text)]"
+              >
+                <span className="truncate">{activeWorkspace}</span>
+                <ChevronDown size={13} className="shrink-0" />
+              </button>
               <button
                 type="button"
                 aria-label="Project files"
@@ -342,23 +375,118 @@ export function Drawer({}: DrawerProps) {
 
       {/* Info sheets */}
       <Sheet open={infoSheet === 'projects'} onClose={() => setInfoSheet(null)} title="Projects">
-        <div className="space-y-3">
-          <div className="rounded-[14px] border border-[var(--vyme-border)] bg-white/[0.04] p-4">
-            <div className="flex items-center gap-2">
-              <Folder size={17} className="text-[var(--vyme-text-2)]" />
-              <span className="font-interface text-[15px] font-medium">default</span>
-              <span className="ml-auto rounded-full bg-[#4ade80]/15 px-2.5 py-0.5 font-interface text-[11px] text-[#4ade80]">Active</span>
-            </div>
-            <div className="mt-2 break-all font-mono-app text-[12px] text-[var(--vyme-muted)]">{health?.workspace || '…'}</div>
-            <div className="mt-1 font-sans-app text-[12.5px] text-[var(--vyme-muted)]">
-              The web app works directly in this folder and its subfolders. Start the server from another directory (or set VYME_WORKSPACE) to switch projects.
-            </div>
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between px-1 pb-1">
+            <span className="font-interface text-[13px] text-[var(--vyme-muted)]">
+              {workspaces.length} project{workspaces.length === 1 ? '' : 's'} · each keeps its own chats and files
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setNewProjectOpen((v) => !v);
+                setNewProjectName('');
+              }}
+              className="flex shrink-0 items-center gap-1.5 rounded-full bg-white/[0.07] px-3 py-1.5 font-interface text-[13px] text-[var(--vyme-text)] transition hover:bg-white/[0.12]"
+            >
+              <Plus size={15} /> New
+            </button>
           </div>
-          <div className="font-sans-app text-[13px] leading-relaxed text-[var(--vyme-muted)]">
-            Config, sessions and memory are stored in <span className="font-mono-app">{health?.configDir || '~/.vyme'}</span>.
+
+          {newProjectOpen && (
+            <div className="rounded-[16px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] p-3 animate-fade-up">
+              <div className="font-interface text-[13px] text-[var(--vyme-text-2)]">New project</div>
+              <div className="mt-2 flex gap-2">
+                <input
+                  autoFocus
+                  value={newProjectName}
+                  onChange={(e) => setNewProjectName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void submitNewProject();
+                    }
+                  }}
+                  placeholder="my-project"
+                  spellCheck={false}
+                  className="min-w-0 flex-1 rounded-[10px] border border-[var(--vyme-border)] bg-white/[0.04] px-3 py-2 font-mono-app text-[13px] text-[var(--vyme-text)] outline-none placeholder:text-[var(--vyme-subtle)] focus:border-white/30"
+                />
+                <button
+                  type="button"
+                  disabled={!newProjectName.trim() || creatingProject}
+                  onClick={() => void submitNewProject()}
+                  className="shrink-0 rounded-[10px] bg-white px-3.5 font-interface text-[13px] font-medium text-black hover:bg-white/90 disabled:opacity-35"
+                >
+                  Create
+                </button>
+              </div>
+              <div className="mt-1.5 font-sans-app text-[11.5px] text-[var(--vyme-muted)]">
+                Creates <span className="font-mono-app">projects/{newProjectName.trim() || 'name'}</span> and opens it.
+              </div>
+            </div>
+          )}
+
+          {workspaces.map((ws) => (
+            <div
+              key={ws.name}
+              className={cn(
+                'flex items-center gap-2 rounded-[16px] border px-3 py-3 transition',
+                ws.active ? 'border-[#4ade80]/35 bg-[#4ade80]/[0.06]' : 'border-[var(--vyme-border)] bg-white/[0.03]',
+              )}
+            >
+              <button
+                type="button"
+                disabled={ws.active}
+                onClick={() => void switchWorkspace(ws.name)}
+                className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-default"
+              >
+                <Folder size={19} className={ws.active ? 'shrink-0 text-[#4ade80]' : 'shrink-0 text-[var(--vyme-text-2)]'} />
+                <span className="min-w-0 flex-1">
+                  <span
+                    className={cn(
+                      'block truncate font-sans-app text-[16px]',
+                      ws.active ? 'font-medium text-[#4ade80]' : 'text-[var(--vyme-text)]',
+                    )}
+                  >
+                    {ws.name}
+                  </span>
+                  <span className="mt-0.5 block truncate font-mono-app text-[11px] text-[var(--vyme-muted)]">{ws.relPath}</span>
+                </span>
+              </button>
+              {ws.active && (
+                <span className="shrink-0 rounded-full bg-[#4ade80]/15 px-2.5 py-0.5 font-interface text-[11px] text-[#4ade80]">Active</span>
+              )}
+              {!ws.isDefault && (
+                <button
+                  type="button"
+                  aria-label={`Delete ${ws.name}`}
+                  onClick={() => setDeleteWorkspaceTarget(ws)}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#f87171] transition hover:bg-[#f87171]/15"
+                >
+                  <Trash2 size={16} />
+                </button>
+              )}
+            </div>
+          ))}
+
+          <div className="px-1 pt-1 font-sans-app text-[12.5px] leading-relaxed text-[var(--vyme-muted)]">
+            Projects are folders inside the folder where the server was started. Switching a project stops running turns and closes terminal tabs. The agent, editor, terminal and Git always work inside the active project.
+          </div>
+          <div className="break-all px-1 font-mono-app text-[11px] text-[var(--vyme-subtle)]">
+            {health?.workspace || '…'}
           </div>
         </div>
       </Sheet>
+
+      <ConfirmDialog
+        open={Boolean(deleteWorkspaceTarget)}
+        title="Delete project"
+        message={`Delete "${deleteWorkspaceTarget?.name}"? Its folder and all of its chats will be removed. This cannot be undone.`}
+        onCancel={() => setDeleteWorkspaceTarget(null)}
+        onConfirm={() => {
+          if (deleteWorkspaceTarget) void deleteWorkspace(deleteWorkspaceTarget.name);
+          setDeleteWorkspaceTarget(null);
+        }}
+      />
       <Sheet open={infoSheet === 'connectors'} onClose={() => setInfoSheet(null)} title="Connectors">
         <div className="py-2 font-sans-app text-[14px] leading-relaxed text-[var(--vyme-text-2)]">
           Connectors (MCP servers and external integrations) are not available in this first web version yet. The agent already has local tools for files, search, shell commands, a background terminal and the web.

@@ -107,6 +107,7 @@ export interface ChatSession {
   createdAt: number;
   updatedAt: number;
   appMode: AppMode;
+  workspace?: string;
   mode: AgentMode;
   modeBeforePlan?: AgentMode | null;
   reasoningEffort?: ReasoningEffort;
@@ -269,6 +270,14 @@ export interface FileNode {
   size?: number;
 }
 
+export interface WorkspaceInfo {
+  name: string;
+  path: string;
+  relPath: string;
+  isDefault: boolean;
+  active: boolean;
+}
+
 export interface TokenUsage {
   inputTokens: number;
   outputTokens: number;
@@ -279,7 +288,8 @@ export interface TokenUsage {
 }
 
 export type ServerEvent =
-  | { type: 'hello'; workspace: string; configDir: string }
+  | { type: 'hello'; workspace: string; workspaceName?: string; configDir: string }
+  | { type: 'workspace_changed'; workspaces: WorkspaceInfo[]; active: string; workspace: string; workspaceName: string }
   | { type: 'session_updated'; session: ChatSession }
   | { type: 'session_deleted'; sessionId: string }
   | { type: 'message_added'; sessionId: string; message: StoredMessage }

@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
-import { X, Sparkles, Asterisk, Gem, Bot, Cpu, Cloud, Brain, Zap, Moon, Box, Circle } from 'lucide-react';
+import { X, Cloud } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { ModelLogo, providerBrandKey } from './ModelLogo';
 
 export function Toggle({
   checked,
@@ -184,7 +185,6 @@ export function ConfirmDialog({
 }
 
 export function ProviderIcon({
-  id,
   name,
   type,
   size = 42,
@@ -196,29 +196,18 @@ export function ProviderIcon({
   size?: number;
   className?: string;
 }) {
-  const key = `${id || ''} ${name || ''}`.toLowerCase();
-  const iconSize = Math.round(size * 0.5);
-  let Icon = Sparkles;
-  if (key.includes('anthropic') || key.includes('claude')) Icon = Asterisk;
-  else if (key.includes('google') || key.includes('gemini')) Icon = Gem;
-  else if (key.includes('deepseek')) Icon = Brain;
-  else if (key.includes('qwen') || key.includes('alibaba')) Icon = Cloud;
-  else if (key.includes('xai') || key.includes('grok')) Icon = Zap;
-  else if (key.includes('kimi') || key.includes('moonshot')) Icon = Moon;
-  else if (key.includes('openai')) Icon = Sparkles;
-  else if (key.includes('z.ai') || key.includes('zai') || key.includes('zhipu')) Icon = Box;
-  else if (key.includes('minimax')) Icon = Cpu;
-  else if (key.includes('xiaomi') || key.includes('mimo')) Icon = Bot;
-  else if (type === 'ANTHROPIC') Icon = Asterisk;
-  else if (type === 'GEMINI') Icon = Gem;
-  else if (type === 'OPENAI') Icon = Sparkles;
-  else Icon = Circle;
+  const brand = providerBrandKey(name || '', type);
+  const logoSize = Math.round(size * 0.62);
   return (
     <div
       className={cn('flex shrink-0 items-center justify-center rounded-[12px] bg-white/[0.07] text-[var(--vyme-text)]', className)}
       style={{ width: size, height: size }}
     >
-      <Icon size={iconSize} strokeWidth={1.7} />
+      {brand === 'other' ? (
+        <Cloud size={Math.round(size * 0.5)} strokeWidth={1.7} className="text-[var(--vyme-muted)]" />
+      ) : (
+        <ModelLogo providerName={name} providerType={type} size={logoSize} />
+      )}
     </div>
   );
 }
@@ -247,6 +236,22 @@ export function Segmented({
           {opt.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** Smooth vertical expand/collapse, modeled on the mobile app's AnimatedVisibility + expandVertically. */
+export function Collapse({ open, children, className }: { open: boolean; children: ReactNode; className?: string }) {
+  return (
+    <div
+      aria-hidden={!open}
+      className={cn(
+        'grid transition-[grid-template-rows,opacity] duration-[200ms] ease-out',
+        open ? 'grid-rows-[1fr] opacity-100' : 'pointer-events-none grid-rows-[0fr] opacity-0',
+        className,
+      )}
+    >
+      <div className="min-h-0 overflow-hidden">{children}</div>
     </div>
   );
 }

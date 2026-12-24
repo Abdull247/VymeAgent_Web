@@ -5,7 +5,6 @@ import {
   Brain,
   Check,
   ChevronDown,
-  ChevronUp,
   Copy,
   FileText,
   FolderTree,
@@ -21,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { Attachment, DiffHunk, ToolMessage } from '@shared/types';
 import { cn, baseName, dirName } from '../lib/utils';
+import { Collapse } from './ui';
 
 export interface ParsedTransport {
   status?: string;
@@ -300,7 +300,7 @@ export function ToolRow({ message }: { message: ToolMessage }) {
         type="button"
         disabled={!hasBody}
         onClick={() => setOverride(!expanded)}
-        className="flex min-h-[40px] w-full items-center gap-3 px-4 text-left disabled:cursor-default"
+        className="flex min-h-[36px] w-full items-center gap-3 px-4 py-1 text-left disabled:cursor-default"
       >
         <span
           className={cn(
@@ -338,12 +338,14 @@ export function ToolRow({ message }: { message: ToolMessage }) {
           </span>
         )}
         {hasBody && (
-          <span className="shrink-0 text-[var(--vyme-muted)]">{expanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}</span>
+          <span className="shrink-0 text-[var(--vyme-muted)]">
+            <ChevronDown size={18} className={cn('transition-transform duration-[200ms]', expanded && 'rotate-180')} />
+          </span>
         )}
       </button>
 
-      {expanded && hasBody && (
-        <div className="px-4 pb-3 animate-fade-in">
+      <Collapse open={expanded && hasBody}>
+        <div className="px-4 pb-3">
           {running ? (
             <>
               {message.liveOutput ? (
@@ -384,7 +386,7 @@ export function ToolRow({ message }: { message: ToolMessage }) {
             </div>
           )}
         </div>
-      )}
+      </Collapse>
 
       {!running && message.attachments && message.attachments.length > 0 && <AttachmentChips attachments={message.attachments} />}
     </div>

@@ -2,15 +2,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ProviderConfig, VymeConfig } from '../shared/types.js';
+import type { ProviderConfig, VymeConfig, WorkspaceInfo } from '../shared/types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export const SERVER_ROOT = path.resolve(__dirname, '..');
 export const ASSETS_DIR = path.join(SERVER_ROOT, 'server', 'assets');
 
-/** Directory the server was started from. All file and shell tools work here. */
-export const WORKSPACE = path.resolve(process.env.VYME_WORKSPACE || process.cwd());
+/** Directory the server was started from. Every workspace stays inside this directory. */
+export const ROOT_WORKSPACE = path.resolve(process.env.VYME_WORKSPACE || process.cwd());
 
 /** Global Vyme home directory (config, sessions, logs, skills). */
 export const VYME_DIR = path.resolve(process.env.VYME_HOME || path.join(os.homedir(), '.vyme'));
@@ -25,6 +25,111 @@ export const ATTACHMENTS_DIR = path.join(VYME_DIR, 'attachments');
 
 for (const dir of [VYME_DIR, SESSIONS_DIR, LOGS_DIR, TOOL_OUTPUT_DIR, MEMORY_DIR, SKILLS_DIR, CUSTOM_PROMPTS_DIR, ATTACHMENTS_DIR]) {
   fs.mkdirSync(dir, { recursive: true });
+}
+
+// ---------------- project workspaces ----------------
+// "default" is the run directory. Other workspaces live inside <root>/projects/<name>,
+// so every file and shell tool stays inside the directory the server was started from.
+
+export const PROJECTS_DIR = path.join(ROOT_WORKSPACE, 'projects');
+const WORKSPACES_STATE_FILE = path.join(VYME_DIR, 'workspaces.json');
+
+function isValidWorkspaceName(name: string): boolean {
+  return name === 'default' || (/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) && !name.includes('..'));
+}
+
+function workspacePathFor(name: string): string {
+  if (name === 'default') return ROOT_WORKSPACE;
+  if (!isValidWorkspaceName(name)) throw new Error('Invalid workspace name');
+  const target = path.join(PROJECTS_DIR, name);
+  const rel = path.relative(ROOT_WORKSPACE, target);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error('Invalid workspace name');
+  return target;
+}
+
+function saveActiveWorkspace(): void {
+  try {
+    fs.writeFileSync(WORKSPACES_STATE_FILE, JSON.stringify({ active: activeWorkspaceName }, null, 2), 'utf8');
+  } catch {
+    /* ignore */
+  }
+}
+
+let activeWorkspaceName = 'default';
+try {
+  if (fs.existsSync(WORKSPACES_STATE_FILE)) {
+    const saved = JSON.parse(fs.readFileSync(WORKSPACES_STATE_FILE, 'utf8')) as { active?: string };
+    const name = String(saved.active || 'default');
+    if (name === 'default' || (isValidWorkspaceName(name) && fs.existsSync(workspacePathFor(name)))) activeWorkspaceName = name;
+  }
+} catch {
+  activeWorkspaceName = 'default';
+}
+
+export function getWorkspaceName(): string {
+  return activeWorkspaceName;
+}
+
+/** Active workspace directory. All tools resolve paths against this folder. */
+export function getWorkspace(): string {
+  return workspacePathFor(activeWorkspaceName);
+}
+
+export function listWorkspaces(): WorkspaceInfo[] {
+  const items: WorkspaceInfo[] = [
+    { name: 'default', path: ROOT_WORKSPACE, relPath: '~/workspace', isDefault: true, active: activeWorkspaceName === 'default' },
+  ];
+  try {
+    if (fs.existsSync(PROJECTS_DIR)) {
+      const dirs = fs
+        .readdirSync(PROJECTS_DIR, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && isValidWorkspaceName(e.name) && e.name !== 'default')
+        .map((e) => e.name)
+        .sort((a, b) => a.localeCompare(b));
+      for (const name of dirs) {
+        items.push({ name, path: path.join(PROJECTS_DIR, name), relPath: `projects/${name}`, isDefault: false, active: activeWorkspaceName === name });
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return items;
+}
+
+export function setActiveWorkspace(name: string): WorkspaceInfo {
+  const target = workspacePathFor(name);
+  if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) throw new Error('Workspace not found');
+  activeWorkspaceName = name;
+  saveActiveWorkspace();
+  return listWorkspaces().find((w) => w.name === name)!;
+}
+
+export function createWorkspace(nameInput: string): WorkspaceInfo {
+  const name = nameInput.trim();
+  if (!name || name === 'default' || !isValidWorkspaceName(name)) {
+    throw new Error('Use letters, numbers, dots, dashes or underscores (not "default").');
+  }
+  const target = workspacePathFor(name);
+  if (fs.existsSync(target)) throw new Error('A workspace with this name already exists');
+  fs.mkdirSync(target, { recursive: true });
+  return listWorkspaces().find((w) => w.name === name)!;
+}
+
+export function deleteWorkspace(name: string): void {
+  if (name === 'default') throw new Error('The default workspace cannot be deleted.');
+  const target = workspacePathFor(name);
+  if (!fs.existsSync(target)) throw new Error('Workspace not found');
+  fs.rmSync(target, { recursive: true, force: true });
+  try {
+    const remaining = fs.readdirSync(PROJECTS_DIR);
+    if (remaining.length === 0) fs.rmdirSync(PROJECTS_DIR);
+  } catch {
+    /* ignore */
+  }
+  if (activeWorkspaceName === name) {
+    activeWorkspaceName = 'default';
+    saveActiveWorkspace();
+  }
 }
 
 export const DEFAULT_SETTINGS: VymeConfig['settings'] = {
@@ -211,8 +316,9 @@ export function joinUrl(baseUrl: string, apiPath: string): string {
 }
 
 export function appPathLabel(absPath: string): string {
+  const workspace = getWorkspace();
   const target = path.resolve(absPath);
-  const rel = path.relative(WORKSPACE, target);
+  const rel = path.relative(workspace, target);
   if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
     const joined = rel.split(path.sep).join('/');
     return joined ? `~/workspace/${joined}` : '~/workspace';
@@ -237,8 +343,9 @@ export function resolveToolPath(input: string): string {
     p = p.slice(2);
   }
   p = p.replace(/^\/+/, '');
-  const abs = path.resolve(WORKSPACE, p || '.');
-  const rel = path.relative(WORKSPACE, abs);
+  const workspace = getWorkspace();
+  const abs = path.resolve(workspace, p || '.');
+  const rel = path.relative(workspace, abs);
   if (rel.startsWith('..') || path.isAbsolute(rel)) {
     throw new Error(`Path is outside the workspace: ${input}`);
   }
@@ -246,6 +353,6 @@ export function resolveToolPath(input: string): string {
 }
 
 export function isInsideWorkspace(abs: string): boolean {
-  const rel = path.relative(WORKSPACE, path.resolve(abs));
+  const rel = path.relative(getWorkspace(), path.resolve(abs));
   return !rel.startsWith('..') && !path.isAbsolute(rel);
 }

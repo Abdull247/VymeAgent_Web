@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentMode, AppMode } from '../shared/types.js';
-import { ASSETS_DIR, CUSTOM_PROMPTS_DIR, MEMORY_DIR, SKILLS_DIR, VYME_DIR, WORKSPACE } from './config.js';
+import { ASSETS_DIR, CUSTOM_PROMPTS_DIR, MEMORY_DIR, SKILLS_DIR, VYME_DIR, getWorkspace } from './config.js';
 
 const PROMPTS_DIR = path.join(ASSETS_DIR, 'prompts');
 
@@ -74,7 +74,7 @@ function stripLeadingComment(text: string): string {
 const LEADING_COMMENT = /^\s*<!--[\s\S]*?-->\s*/;
 
 function listSkillFiles(): { name: string; description: string; body: string; path: string }[] {
-  const roots = [path.join(SKILLS_DIR), path.join(WORKSPACE, '.vyme', 'skills')];
+  const roots = [path.join(SKILLS_DIR), path.join(getWorkspace(), '.vyme', 'skills')];
   const results: { name: string; description: string; body: string; path: string }[] = [];
   for (const root of roots) {
     if (!fs.existsSync(root)) continue;
@@ -130,7 +130,7 @@ function formatSkills(): string {
 
 function readProjectRules(): string | null {
   for (const file of ['AGENTS.md', 'CLAUDE.md']) {
-    const p = path.join(WORKSPACE, file);
+    const p = path.join(getWorkspace(), file);
     if (fs.existsSync(p) && fs.statSync(p).isFile()) {
       try {
         const text = fs.readFileSync(p, 'utf8');
@@ -156,7 +156,7 @@ function readMemory(): { global: string; project: string } {
   };
   return {
     global: read(path.join(MEMORY_DIR, 'global.md')),
-    project: read(path.join(WORKSPACE, '.vyme', 'memory.md')) || read(path.join(MEMORY_DIR, 'project.md')),
+    project: read(path.join(getWorkspace(), '.vyme', 'memory.md')) || read(path.join(MEMORY_DIR, 'project.md')),
   };
 }
 
@@ -181,7 +181,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     .replace(/\{\{VYME_MEMORY_GLOBAL\}\}/g, memories.global || '(empty)')
     .replace(/\{\{VYME_MEMORY_PROJECT\}\}/g, memories.project || '(empty)')
     .replace(/\{\{VYME_PROJECT_RULES\}\}/g, rules || '(no AGENTS.md or CLAUDE.md in this workspace)')
-    .replace(/\{\{VYME_WORKSPACE\}\}/g, `~/workspace (local path: ${WORKSPACE})`)
+    .replace(/\{\{VYME_WORKSPACE\}\}/g, `~/workspace (local path: ${getWorkspace()})`)
     .replace(/\{\{VYME_ENVIRONMENT\}\}/g, 'local machine shell (bash), accessed through the Vyme Agent web server')
     .replace(/\{\{VYME_DATE\}\}/g, new Date().toISOString().slice(0, 10));
 

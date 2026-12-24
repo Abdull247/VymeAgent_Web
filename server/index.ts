@@ -10,19 +10,27 @@ import type { ClientEvent, FileNode, ServerEvent, VymeConfig } from '../shared/t
 import {
   ASSETS_DIR,
   ATTACHMENTS_DIR,
+  PROJECTS_DIR,
+  ROOT_WORKSPACE,
   VYME_DIR,
-  WORKSPACE,
   appPathLabel,
+  createWorkspace as createWorkspaceDir,
+  deleteWorkspace as deleteWorkspaceDir,
+  getWorkspace,
+  getWorkspaceName,
   isInsideWorkspace,
+  listWorkspaces,
   loadConfig,
   normalizeProvider,
   resolveToolPath,
   saveConfig,
+  setActiveWorkspace,
   updateConfig,
 } from './config.js';
 import {
   createSession,
   deleteSession,
+  deleteSessionsByWorkspace,
   getSessionDetail,
   listSessions,
   loadUsage,
@@ -30,6 +38,7 @@ import {
   persistSession,
 } from './sessions.js';
 import {
+  abortAllRuns,
   abortRun,
   compactSession,
   isRunning,
@@ -74,10 +83,71 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     name: 'Vyme Agent Web',
     version: '0.1.0',
-    workspace: WORKSPACE,
+    workspace: getWorkspace(),
+    workspaceName: getWorkspaceName(),
+    root: ROOT_WORKSPACE,
     configDir: VYME_DIR,
     configFile: path.join(VYME_DIR, 'vyme.json'),
   });
+});
+
+// ---------------- project workspaces ----------------
+
+function workspaceState() {
+  return { workspaces: listWorkspaces(), active: getWorkspaceName(), workspace: getWorkspace(), workspaceName: getWorkspaceName() };
+}
+
+function notifyWorkspaceChanged(): void {
+  broadcast({ type: 'workspace_changed', ...workspaceState() });
+}
+
+function stopWorkspaceActivity(): void {
+  abortAllRuns();
+  for (const id of Array.from(terminalSessions.keys())) closeTerminalSession(id);
+}
+
+app.get('/api/workspaces', (_req, res) => {
+  res.json(workspaceState());
+});
+
+app.post('/api/workspaces', (req, res) => {
+  try {
+    const created = createWorkspaceDir(String(req.body?.name || ''));
+    stopWorkspaceActivity();
+    setActiveWorkspace(created.name);
+    notifyWorkspaceChanged();
+    res.json({ ...workspaceState(), created });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.post('/api/workspaces/switch', (req, res) => {
+  try {
+    const name = String(req.body?.name || 'default');
+    if (name !== getWorkspaceName()) {
+      stopWorkspaceActivity();
+      setActiveWorkspace(name);
+      notifyWorkspaceChanged();
+    }
+    res.json(workspaceState());
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.delete('/api/workspaces/:name', (req, res) => {
+  try {
+    const name = String(req.params.name || '');
+    if (name === 'default') return res.status(400).json({ error: 'The default workspace cannot be deleted.' });
+    stopWorkspaceActivity();
+    deleteWorkspaceDir(name);
+    deleteSessionsByWorkspace(name);
+    notifyWorkspaceChanged();
+    res.json(workspaceState());
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
 });
 
 app.get('/api/config', (_req, res) => {
@@ -273,7 +343,7 @@ app.get('/api/attachments/raw', (req, res) => {
 const SKIP_NAMES = new Set(['.git', 'node_modules', 'dist', '.reference', '.next', 'coverage', '.turbo', '.venv', '__pycache__']);
 
 function buildTree(absDir: string, relBase: string, depth: number): FileNode {
-  const name = relBase ? path.basename(relBase) : path.basename(WORKSPACE);
+  const name = relBase ? path.basename(relBase) : path.basename(getWorkspace());
   const node: FileNode = { name, path: relBase, type: 'dir', children: [] };
   if (depth <= 0) return node;
   let entries: fs.Dirent[];
@@ -312,7 +382,7 @@ function buildTree(absDir: string, relBase: string, depth: number): FileNode {
 app.get('/api/fs/tree', (req, res) => {
   try {
     const rel = String(req.query.path || '').replace(/^\/+/, '');
-    const abs = rel ? resolveToolPath(rel) : WORKSPACE;
+    const abs = rel ? resolveToolPath(rel) : getWorkspace();
     if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) return res.status(404).json({ error: 'Directory not found' });
     res.json(buildTree(abs, rel, rel ? 4 : 3));
   } catch (e) {
@@ -401,7 +471,7 @@ app.delete('/api/fs/file', (req, res) => {
 // ---------------- git ----------------
 
 async function git(args: string[], timeout = 20000): Promise<{ stdout: string; stderr: string }> {
-  const res = await execFileAsync('git', args, { cwd: WORKSPACE, timeout, maxBuffer: 8 * 1024 * 1024 });
+  const res = await execFileAsync('git', args, { cwd: getWorkspace(), timeout, maxBuffer: 8 * 1024 * 1024 });
   return { stdout: String(res.stdout || ''), stderr: String(res.stderr || '') };
 }
 
@@ -533,7 +603,7 @@ app.post('/api/git/checkout', async (req, res) => {
 // ---------------- websocket ----------------
 
 wss.on('connection', (ws) => {
-  sendTo(ws, { type: 'hello', workspace: WORKSPACE, configDir: VYME_DIR });
+  sendTo(ws, { type: 'hello', workspace: getWorkspace(), workspaceName: getWorkspaceName(), configDir: VYME_DIR });
   const ownedTerminals = new Set<string>();
 
   ws.on('message', (raw) => {
@@ -577,7 +647,7 @@ wss.on('connection', (ws) => {
           if (s.buffer) sendTo(ws, { type: 'terminal_data', id: event.id, data: s.buffer });
         } else {
           createTerminalSession(event.id, event.cols || 100, event.rows || 30, {
-            cwd: event.cwd || WORKSPACE,
+            cwd: event.cwd || getWorkspace(),
             onData: (data) => sendTo(ws, { type: 'terminal_data', id: event.id, data }),
             onExit: (code) => sendTo(ws, { type: 'terminal_exit', id: event.id, code }),
           }).catch((e) => {
@@ -613,7 +683,7 @@ wss.on('connection', (ws) => {
 
 // ---------------- static web ----------------
 
-const distDir = path.join(WORKSPACE, 'dist');
+const distDir = path.join(ROOT_WORKSPACE, 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
   app.get(/^\/(?!api|ws).*/, (_req, res) => {
@@ -623,7 +693,8 @@ if (fs.existsSync(distDir)) {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Vyme Agent server: http://localhost:${PORT}`);
-  console.log(`Workspace: ${WORKSPACE}`);
+  console.log(`Workspace: ${getWorkspace()}${getWorkspaceName() === 'default' ? '' : ` (${getWorkspaceName()})`}`);
+  console.log(`Projects: ${PROJECTS_DIR}`);
   console.log(`Config: ${path.join(VYME_DIR, 'vyme.json')}`);
 });
 

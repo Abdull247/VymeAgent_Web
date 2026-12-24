@@ -1,8 +1,9 @@
-import { Check, Cpu, Search } from 'lucide-react';
+import { Check, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { ReasoningEffort } from '@shared/types';
 import { activeProviderFor, useStore } from '../store';
 import { Sheet, ProviderIcon } from './ui';
+import { ModelLogo } from './ModelLogo';
 import { cn, formatTokenCount } from '../lib/utils';
 
 const EFFORTS: { value: ReasoningEffort; label: string }[] = [
@@ -44,7 +45,7 @@ export function ModelSheet({ open, onClose }: { open: boolean; onClose: () => vo
     <Sheet open={open} onClose={onClose} title="Model">
       {current && (
         <div className="mb-3 flex items-center gap-3 rounded-[14px] bg-white/[0.045] px-3 py-2.5">
-          <Cpu size={17} className="text-[var(--vyme-text-2)]" />
+          <ModelLogo model={current.model} size={20} />
           <div className="min-w-0 flex-1">
             <div className="truncate font-interface text-[14px] text-[var(--vyme-text)]">{current.model}</div>
             <div className="truncate font-interface text-[12px] text-[var(--vyme-muted)]">{current.providerName}</div>
@@ -101,6 +102,7 @@ export function ModelSheet({ open, onClose }: { open: boolean; onClose: () => vo
                       i > 0 && 'border-t border-[var(--vyme-border)]',
                     )}
                   >
+                    <ModelLogo model={m} size={17} />
                     <span className="min-w-0 flex-1 truncate font-mono-app text-[12.5px] text-[var(--vyme-text)]">{m}</span>
                     {active && <Check size={16} className="shrink-0 text-[var(--vyme-text)]" />}
                   </button>

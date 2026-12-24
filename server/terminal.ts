@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import os from 'node:os';
-import { WORKSPACE } from './config.js';
+import { getWorkspace } from './config.js';
 
 export interface TermSession {
   id: string;
@@ -50,7 +50,7 @@ export async function createTerminalSession(
     existing.exitHandler = options.onExit;
     return existing;
   }
-  const cwd = options.cwd || WORKSPACE;
+  const cwd = options.cwd || getWorkspace();
   const shell = process.env.SHELL || '/bin/bash';
   const env = {
     ...process.env,

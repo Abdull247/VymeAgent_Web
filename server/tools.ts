@@ -19,8 +19,8 @@ import {
   MEMORY_DIR,
   TOOL_OUTPUT_DIR,
   VYME_DIR,
-  WORKSPACE,
   appPathLabel,
+  getWorkspace,
   resolveToolPath,
 } from './config.js';
 import { getSkill } from './prompts.js';
@@ -542,7 +542,7 @@ function jsSearch(pattern: string, paths: string[], options: { ignoreCase: boole
         if (skipDirs.has(entry.name)) continue;
         walk(full);
       } else if (entry.isFile()) {
-        if (globRe && !globRe.test(entry.name) && !globRe.test(path.relative(WORKSPACE, full))) continue;
+        if (globRe && !globRe.test(entry.name) && !globRe.test(path.relative(getWorkspace(), full))) continue;
         let stat: fs.Stats;
         try {
           stat = fs.statSync(full);
@@ -558,7 +558,7 @@ function jsSearch(pattern: string, paths: string[], options: { ignoreCase: boole
         } catch {
           continue;
         }
-        const rel = path.relative(WORKSPACE, full).split(path.sep).join('/');
+        const rel = path.relative(getWorkspace(), full).split(path.sep).join('/');
         let matchedFile = false;
         const lines = text.split('\n');
         for (let i = 0; i < lines.length; i++) {
@@ -584,7 +584,7 @@ function jsSearch(pattern: string, paths: string[], options: { ignoreCase: boole
     else {
       try {
         const text = fs.readFileSync(abs, 'utf8');
-        const rel = path.relative(WORKSPACE, abs).split(path.sep).join('/');
+        const rel = path.relative(getWorkspace(), abs).split(path.sep).join('/');
         const lines = text.split('\n');
         for (let i = 0; i < lines.length; i++) {
           if (regex.test(lines[i])) {
@@ -662,7 +662,7 @@ const searchTool: ToolDef = {
       let output = '';
       let usedRg = false;
       try {
-        const res = spawnSync('rg', rgArgs, { cwd: WORKSPACE, encoding: 'utf8', timeout: 20000, maxBuffer: 8 * 1024 * 1024 });
+        const res = spawnSync('rg', rgArgs, { cwd: getWorkspace(), encoding: 'utf8', timeout: 20000, maxBuffer: 8 * 1024 * 1024 });
         if (res.error && (res.error as NodeJS.ErrnoException).code === 'ENOENT') {
           usedRg = false;
         } else {
@@ -824,7 +824,7 @@ export async function runBashCommand(
     let lastEmit = 0;
     let settled = false;
     const proc = spawn('bash', ['-lc', command], {
-      cwd: WORKSPACE,
+      cwd: getWorkspace(),
       env: { ...process.env, TERM: 'dumb', PAGER: 'cat', GIT_PAGER: 'cat' },
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -966,7 +966,7 @@ const terminalTool: ToolDef = {
       };
       if (action === 'start') {
         const tabId = nextAgentTabId();
-        const session = await createTerminalSession(`agent-${tabId}`, 120, 30, { cwd: WORKSPACE });
+        const session = await createTerminalSession(`agent-${tabId}`, 120, 30, { cwd: getWorkspace() });
         AGENT_TABS.set(tabId, { session, lastRead: 0 });
         const command = str(args.command);
         if (command) {
@@ -1315,7 +1315,7 @@ const memoryTool: ToolDef = {
     try {
       const action = str(args.action, 'list').toLowerCase();
       const scope = str(args.scope, 'global').toLowerCase() === 'project' ? 'project' : 'global';
-      const file = scope === 'project' ? path.join(WORKSPACE, '.vyme', 'memory.md') : path.join(MEMORY_DIR, 'global.md');
+      const file = scope === 'project' ? path.join(getWorkspace(), '.vyme', 'memory.md') : path.join(MEMORY_DIR, 'global.md');
       const readEntries = (): { name: string; content: string }[] => {
         if (!fs.existsSync(file)) return [];
         const text = fs.readFileSync(file, 'utf8');
@@ -1478,4 +1478,4 @@ export function catalogWithAvailability(): (Record<string, unknown> & { availabl
   }));
 }
 
-export { WORKSPACE, VYME_DIR };
+export { VYME_DIR };

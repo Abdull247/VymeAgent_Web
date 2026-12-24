@@ -87,6 +87,11 @@ interface ActiveRun {
 }
 
 const activeRuns = new Map<string, ActiveRun>();
+
+/** Stop every running agent turn (used when the active workspace changes). */
+export function abortAllRuns(): void {
+  for (const sessionId of Array.from(activeRuns.keys())) abortRun(sessionId);
+}
 const lastInjectedMode = new Map<string, AgentMode>();
 const titleInFlight = new Set<string>();
 

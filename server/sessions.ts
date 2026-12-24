@@ -9,7 +9,7 @@ import type {
   StoredMessage,
   TokenUsage,
 } from '../shared/types.js';
-import { SESSIONS_DIR, VYME_DIR } from './config.js';
+import { SESSIONS_DIR, VYME_DIR, getWorkspaceName } from './config.js';
 
 const cache = new Map<string, SessionDetail>();
 
@@ -29,6 +29,7 @@ export function createSession(appMode: AppMode = 'CODE'): ChatSession {
     createdAt: now,
     updatedAt: now,
     appMode,
+    workspace: getWorkspaceName(),
     mode: 'BUILD',
     modeBeforePlan: null,
     reasoningEffort: 'medium',
@@ -137,13 +138,16 @@ export function removeMessage(sessionId: string, messageId: string): void {
   persistSessionQuiet(sessionId, false);
 }
 
-export function listSessions(): ChatSession[] {
+export function listSessions(workspaceName: string | null = getWorkspaceName()): ChatSession[] {
   const files = fs.readdirSync(SESSIONS_DIR).filter((f) => f.endsWith('.json'));
   const sessions: ChatSession[] = [];
   for (const f of files) {
     const id = f.replace(/\.json$/, '');
     const detail = getSessionDetail(id);
-    if (detail) sessions.push(detail.session);
+    if (!detail) continue;
+    const sessionWorkspace = detail.session.workspace || 'default';
+    if (workspaceName && sessionWorkspace !== workspaceName) continue;
+    sessions.push(detail.session);
   }
   sessions.sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || b.updatedAt - a.updatedAt);
   return sessions;
@@ -153,6 +157,17 @@ export function deleteSession(id: string): void {
   cache.delete(id);
   const file = sessionFile(id);
   if (fs.existsSync(file)) fs.unlinkSync(file);
+}
+
+export function deleteSessionsByWorkspace(workspaceName: string): number {
+  let removed = 0;
+  for (const session of listSessions(null)) {
+    if ((session.workspace || 'default') === workspaceName) {
+      deleteSession(session.id);
+      removed += 1;
+    }
+  }
+  return removed;
 }
 
 export function touchSession(id: string): void {

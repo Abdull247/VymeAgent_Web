@@ -93,6 +93,9 @@ html[data-theme='charcoal'] {
   --vyme-send-fg: #141413;
   --vyme-bubble: #3b3b3a;
   --vyme-bubble-fg: #faf9f5;
+  --vyme-input-bg: #20201f;
+  --vyme-input-border: #313131;
+  --vyme-input-btn: rgba(255, 255, 255, 0.08);
   --vyme-green: #4ade80;
   --vyme-red: #f87171;
   --vyme-blue: #6aabf1;
@@ -178,6 +181,9 @@ html[data-mode='light'] {
   --vyme-send-fg: #ffffff;
   --vyme-bubble: #e9e6e0;
   --vyme-bubble-fg: #1c1b19;
+  --vyme-input-bg: #ffffff;
+  --vyme-input-border: #e0ddd6;
+  --vyme-input-btn: rgba(0, 0, 0, 0.06);
   --vyme-diff-add-bg: rgba(34, 197, 94, 0.16);
   --vyme-diff-remove-bg: rgba(239, 68, 68, 0.14);
 }
@@ -392,6 +398,22 @@ body {
 }
 .mascot-float {
   animation: mascot-float 7.4s ease-in-out infinite;
+}
+
+/* Model brand logos copied from the mobile app */
+.model-logo-tint {
+  filter: brightness(0) invert(1);
+}
+html[data-mode='light'] .model-logo-tint {
+  filter: brightness(0);
+}
+
+/* Composer placeholder: keep one line with a trailing ellipsis */
+.composer-input::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 1;
 }
 
 /* Markdown body */

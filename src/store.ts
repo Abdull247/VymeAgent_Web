@@ -13,6 +13,7 @@ import type {
   StoredMessage,
   StreamState,
   VymeConfig,
+  WorkspaceInfo,
 } from '@shared/types';
 import { deleteJson, getJson, patchJson, postJson, putJson } from './lib/api';
 import { connectWs, onWsClose, onWsEvent, onWsOpen, sendWs } from './lib/ws';
@@ -24,6 +25,8 @@ export interface HealthInfo {
   name: string;
   version: string;
   workspace: string;
+  workspaceName?: string;
+  root?: string;
   configDir: string;
   configFile: string;
 }
@@ -54,6 +57,7 @@ interface Toast {
 export interface ChatState {
   health: HealthInfo | null;
   config: VymeConfig | null;
+  workspaces: WorkspaceInfo[];
   connected: boolean;
   initialized: boolean;
 
@@ -84,6 +88,10 @@ export interface ChatState {
 
   init: () => Promise<void>;
   refreshConfig: () => Promise<void>;
+  refreshWorkspaces: () => Promise<void>;
+  switchWorkspace: (name: string) => Promise<void>;
+  createWorkspace: (name: string) => Promise<void>;
+  deleteWorkspace: (name: string) => Promise<void>;
   refreshSessions: () => Promise<void>;
   selectSession: (id: string) => Promise<void>;
   newSession: (appMode?: AppMode) => Promise<void>;
@@ -130,7 +138,29 @@ export const useStore = create<ChatState>((set, get) => {
     const state = get();
     switch (event.type) {
       case 'hello': {
-        set({ health: state.health ? { ...state.health, workspace: event.workspace, configDir: event.configDir } : state.health });
+        set({
+          health: state.health
+            ? { ...state.health, workspace: event.workspace, workspaceName: event.workspaceName || state.health.workspaceName, configDir: event.configDir }
+            : state.health,
+        });
+        break;
+      }
+      case 'workspace_changed': {
+        set({
+          health: state.health ? { ...state.health, workspace: event.workspace, workspaceName: event.workspaceName } : state.health,
+          workspaces: event.workspaces,
+          activeSessionId: null,
+          detail: null,
+          running: {},
+          streaming: {},
+          permissions: [],
+          questions: [],
+          plans: [],
+          retries: {},
+          compactions: {},
+          errors: {},
+        });
+        void get().refreshSessions();
         break;
       }
       case 'session_updated': {
@@ -306,6 +336,7 @@ export const useStore = create<ChatState>((set, get) => {
   return {
     health: null,
     config: null,
+    workspaces: [],
     connected: false,
     initialized: false,
 
@@ -338,8 +369,12 @@ export const useStore = create<ChatState>((set, get) => {
       set({ initialized: true });
       bindWs();
       try {
-        const [health, config] = await Promise.all([getJson<HealthInfo>('/api/health'), getJson<VymeConfig>('/api/config')]);
-        set({ health, config });
+        const [health, config, ws] = await Promise.all([
+          getJson<HealthInfo>('/api/health'),
+          getJson<VymeConfig>('/api/config'),
+          getJson<{ workspaces: WorkspaceInfo[] }>('/api/workspaces'),
+        ]);
+        set({ health, config, workspaces: ws.workspaces || [] });
       } catch (e) {
         get().showToast(`Cannot reach the Vyme server: ${(e as Error).message}`, 'error');
       }
@@ -352,6 +387,41 @@ export const useStore = create<ChatState>((set, get) => {
         set({ config });
       } catch {
         /* ignore */
+      }
+    },
+
+    async refreshWorkspaces() {
+      try {
+        const ws = await getJson<{ workspaces: WorkspaceInfo[] }>('/api/workspaces');
+        set({ workspaces: ws.workspaces || [] });
+      } catch {
+        /* ignore */
+      }
+    },
+
+    async switchWorkspace(name) {
+      try {
+        await postJson('/api/workspaces/switch', { name });
+      } catch (e) {
+        get().showToast(`Could not switch project: ${(e as Error).message}`, 'error');
+      }
+    },
+
+    async createWorkspace(name) {
+      try {
+        await postJson('/api/workspaces', { name });
+      } catch (e) {
+        get().showToast(`Could not create project: ${(e as Error).message}`, 'error');
+        throw e;
+      }
+    },
+
+    async deleteWorkspace(name) {
+      try {
+        await deleteJson(`/api/workspaces/${encodeURIComponent(name)}`);
+      } catch (e) {
+        get().showToast(`Could not delete project: ${(e as Error).message}`, 'error');
+        throw e;
       }
     },
 

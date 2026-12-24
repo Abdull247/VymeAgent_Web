@@ -8,8 +8,10 @@ import {
   Copy,
   Construction,
   Layers,
+  MoreHorizontal,
   Square,
   StopCircle,
+  X,
 } from 'lucide-react';
 import type {
   AssistantMessage,
@@ -24,6 +26,7 @@ import type {
 import { Markdown } from './Markdown';
 import { ToolRow, toolRunningLabel } from './ToolRow';
 import { cn, clockTime, formatDuration, formatTokenCount } from '../lib/utils';
+import { Collapse } from './ui';
 
 interface Turn {
   key: string;
@@ -92,21 +95,148 @@ function CopyIconButton({ text, className }: { text: string; className?: string 
 }
 
 function UserBubble({ message }: { message: UserMessage }) {
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [overflowing, setOverflowing] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const textRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Same as the mobile bubble: messages longer than 8 lines collapse behind a fade + "Show more".
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    const check = () => setOverflowing(el.scrollHeight > 8 * 20 + 1);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [message.content]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [menuOpen]);
+
+  const copyText = () => {
+    navigator.clipboard?.writeText(message.content).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+      setMenuOpen(false);
+    });
+  };
+
   return (
-    <div className="group flex flex-col items-start gap-1 px-4 pt-3">
-      <div className="max-w-[92%] rounded-[24px] bg-[var(--vyme-bubble)] px-4 py-3 text-[17px] leading-[1.45] text-[var(--vyme-bubble-fg)] font-sans-app whitespace-pre-wrap break-words">
-        {message.content}
+    <div className="flex flex-col items-end gap-1 px-4 pt-3">
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label="Message options"
+        onClick={() => {
+          setMenuOpen(false);
+          setActionsOpen((v) => !v);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setActionsOpen((v) => !v);
+          }
+        }}
+        className="max-w-[88%] cursor-pointer rounded-[26px] bg-[var(--vyme-bubble)] px-4 py-3 font-sans-app text-[16px] leading-[20px] text-[var(--vyme-bubble-fg)] shadow-sm transition-shadow active:brightness-[0.98]"
+      >
+        <div className="relative">
+          <div
+            ref={textRef}
+            className={cn('whitespace-pre-wrap break-words', overflowing && !expanded && 'max-h-[160px] overflow-hidden')}
+          >
+            {message.content}
+          </div>
+          {overflowing && !expanded && (
+            <div
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-10"
+              style={{ background: 'linear-gradient(to bottom, transparent, var(--vyme-bubble))' }}
+            />
+          )}
+        </div>
         {message.images && message.images.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-2">
+          <div className="mt-2 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
             {message.images.map((img) => (
               <ImageThumb key={img.id} attachment={img} />
             ))}
           </div>
         )}
+        {overflowing && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setExpanded((v) => !v);
+            }}
+            className="mt-1 block w-full rounded-[12px] py-0.5 text-left font-sans-app text-[14px] font-semibold text-[var(--vyme-bubble-fg)]/70 transition hover:text-[var(--vyme-bubble-fg)]"
+          >
+            {expanded ? 'Show less' : 'Show more'}
+          </button>
+        )}
       </div>
-      <div className="flex items-center gap-1 px-2 opacity-0 transition-opacity group-hover:opacity-100">
-        <span className="font-mono-app text-[11px] text-[var(--vyme-subtle)]">{clockTime(message.createdAt)}</span>
-        {message.content && <CopyIconButton text={message.content} />}
+
+      {/* Action row slides open under the bubble when the bubble is tapped. */}
+      <div className={cn('grid transition-[grid-template-rows] duration-[250ms] ease-out', actionsOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
+        <div className="min-h-0 overflow-hidden">
+          <div
+            className={cn(
+              'flex items-center justify-end gap-1 pr-1 transition-opacity duration-[200ms]',
+              actionsOpen ? 'opacity-100 delay-100' : 'opacity-0',
+            )}
+          >
+            <span className="px-1 font-mono-app text-[11px] text-[var(--vyme-subtle)]">{clockTime(message.createdAt)}</span>
+            {message.content && (
+              <button
+                type="button"
+                aria-label="Copy"
+                onClick={copyText}
+                className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--vyme-muted)] hover:bg-white/10 hover:text-[var(--vyme-text)]"
+              >
+                {copied ? <Check size={13} /> : <Copy size={13} />}
+              </button>
+            )}
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                aria-label="More options"
+                onClick={() => setMenuOpen((v) => !v)}
+                className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--vyme-muted)] hover:bg-white/10 hover:text-[var(--vyme-text)]"
+              >
+                <MoreHorizontal size={15} />
+              </button>
+              {menuOpen && (
+                <div className="absolute right-0 top-[calc(100%+4px)] z-30 w-[170px] overflow-hidden rounded-[12px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] py-1 shadow-2xl animate-pop">
+                  <button
+                    type="button"
+                    onClick={copyText}
+                    className="flex w-full items-center gap-2 px-3.5 py-2 text-left font-sans-app text-[14px] text-[var(--vyme-text)] transition hover:bg-white/[0.06]"
+                  >
+                    <Copy size={14} /> Copy message
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionsOpen(false);
+                      setMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 px-3.5 py-2 text-left font-sans-app text-[14px] text-[var(--vyme-text)] transition hover:bg-white/[0.06]"
+                  >
+                    <X size={14} /> Hide options
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -141,11 +271,11 @@ function ThoughtRow({ reasoning, durationMs, live }: { reasoning: string; durati
         {live && <TypingDots />}
         {!live && <ChevronRight size={14} className={cn('text-[var(--vyme-muted)] transition-transform', open && 'rotate-90')} />}
       </button>
-      {open && (
+      <Collapse open={open}>
         <div className="mb-1 ml-[7px] border-l-2 border-[var(--vyme-border)] pl-3 text-[14px] leading-relaxed whitespace-pre-wrap text-[var(--vyme-muted)] font-sans-app">
           {reasoning}
         </div>
-      )}
+      </Collapse>
     </div>
   );
 }
@@ -190,18 +320,18 @@ function ToolGroup({ tools }: { tools: ToolMessage[] }) {
   const expanded = override ?? anyRunning;
   return (
     <div>
-      <button type="button" onClick={() => setOverride(!expanded)} className="flex min-h-[40px] w-full items-center gap-3 px-4 text-left">
+      <button type="button" onClick={() => setOverride(!expanded)} className="flex min-h-[36px] w-full items-center gap-3 px-4 py-1 text-left">
         <Construction size={16} strokeWidth={1.8} className={cn('shrink-0 text-[var(--vyme-blue)]', anyRunning && 'animate-pulse')} />
         <span className={cn('flex-1 text-[15px] text-[var(--vyme-text)]', anyRunning && 'ripple-text')}>{tools.length} tool calls</span>
-        {expanded ? <ChevronDown size={18} className="text-[var(--vyme-muted)]" /> : <ChevronRight size={18} className="text-[var(--vyme-muted)]" />}
+        <ChevronDown size={18} className={cn('text-[var(--vyme-muted)] transition-transform duration-[200ms]', expanded && 'rotate-180')} />
       </button>
-      {expanded && (
-        <div className="animate-fade-in">
+      <Collapse open={expanded}>
+        <div>
           {tools.map((t) => (
             <ToolRow key={t.id} message={t} />
           ))}
         </div>
-      )}
+      </Collapse>
     </div>
   );
 }
@@ -296,12 +426,13 @@ export const MessageList = memo(function MessageList({
                       }
                       if (m.content) {
                         nodes.push(
-                          <div key={`${m.id}_text`} className="group px-4 pt-1.5">
+                          <div key={`${m.id}_text`} className="group relative px-4 pt-1 pb-0">
                             <Markdown content={m.content} />
-                            <div className="mt-1 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                            {/* Overlay actions: do not reserve height, so the text sits close to the next tool row. */}
+                            <div className="pointer-events-none absolute right-4 top-1 flex items-center gap-1 rounded-full bg-[var(--vyme-bg)]/85 pl-1 opacity-0 backdrop-blur-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
                               <CopyIconButton text={m.content} />
                               {m.inputTokens || m.outputTokens ? (
-                                <span className="font-mono-app text-[11px] text-[var(--vyme-muted)]">
+                                <span className="pr-1 font-mono-app text-[11px] text-[var(--vyme-muted)]">
                                   ↑{formatTokenCount(m.inputTokens || 0)} ↓{formatTokenCount(m.outputTokens || 0)}
                                 </span>
                               ) : null}
