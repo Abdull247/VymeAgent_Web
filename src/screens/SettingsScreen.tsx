@@ -1,0 +1,1347 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  BarChart3,
+  Book,
+  BookOpen,
+  Box,
+  Cloud,
+  Code2,
+  Cpu,
+  Download,
+  FileText,
+  Globe,
+  HardDrive,
+  Image as ImageIcon,
+  Info,
+  Lock,
+  MessageSquare,
+  Moon,
+  PieChart,
+  Plus,
+  RefreshCw,
+  Save,
+  Server,
+  Shield,
+  SlidersHorizontal,
+  Terminal as TerminalIcon,
+  Trash2,
+  Upload,
+  Users,
+  Wrench,
+  X,
+  Zap,
+} from 'lucide-react';
+import type { HelperModelRef, TokenUsage, VymeConfig, VymeSettings } from '@shared/types';
+import { useStore } from '../store';
+import { getJson, postJson, putJson, deleteJson } from '../lib/api';
+import { BackButton, ConfirmDialog, Segmented, Spinner, Toggle } from '../components/ui';
+import { ProvidersSection } from './settings/ProvidersSection';
+import {
+  THEME_MODE_LABELS,
+  THEME_PRESETS,
+  TERMINAL_THEMES,
+  applyTheme,
+  presetLabel,
+  terminalThemeLabel,
+} from '../lib/themes';
+import { cn, formatTokenCount } from '../lib/utils';
+
+interface PromptFragment {
+  name: string;
+  title: string;
+  source: 'builtin' | 'custom';
+  overridden: boolean;
+  content: string;
+}
+
+interface ToolCatalogItem {
+  name: string;
+  title?: string;
+  description?: string;
+  category?: string;
+  permission?: string;
+  available: boolean;
+}
+
+interface MenuItemDef {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  trailing?: string;
+}
+
+interface SettingsScreenProps {}
+
+export function SettingsScreen(_props: SettingsScreenProps) {
+  const open = useStore((s) => s.settingsOpen);
+  const section = useStore((s) => s.settingsSection);
+  const openSettings = useStore((s) => s.openSettings);
+  const closeSettings = useStore((s) => s.closeSettings);
+  const config = useStore((s) => s.config);
+  const saveConfig = useStore((s) => s.saveConfig);
+  const showToast = useStore((s) => s.showToast);
+  const health = useStore((s) => s.health);
+
+  const [providerTitle, setProviderTitle] = useState('AI Vendors');
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [section]);
+
+  if (!open) return null;
+
+  const settings = config?.settings;
+  const commitSettings = async (patch: Partial<VymeSettings>) => {
+    if (!config) return;
+    try {
+      await saveConfig({ ...config, settings: { ...config.settings, ...patch } });
+    } catch {
+      /* toast in store */
+    }
+  };
+
+  const isMenu = section === 'menu';
+  const back = isMenu ? closeSettings : () => openSettings('menu');
+
+  const groups: MenuItemDef[][] = [
+    [
+      { id: 'preferences', label: 'Preferences', icon: <SlidersHorizontal size={21} strokeWidth={1.7} /> },
+      {
+        id: 'appearance',
+        label: 'Appearance',
+        icon: <Moon size={21} strokeWidth={1.7} />,
+        trailing: `${THEME_MODE_LABELS[settings?.theme || 'auto']} · ${presetLabel(settings?.themePreset)}`,
+      },
+      {
+        id: 'terminal',
+        label: 'Terminal Settings',
+        icon: <TerminalIcon size={21} strokeWidth={1.7} />,
+        trailing: terminalThemeLabel(settings?.terminalTheme),
+      },
+      { id: 'background', label: 'Background image', icon: <ImageIcon size={21} strokeWidth={1.7} />, trailing: 'None' },
+      { id: 'language', label: 'Language', icon: <Globe size={21} strokeWidth={1.7} />, trailing: 'English' },
+    ],
+    [
+      { id: 'providers', label: 'AI Vendors', icon: <Cloud size={21} strokeWidth={1.7} /> },
+      { id: 'defaultModels', label: 'Default Models', icon: <Cpu size={21} strokeWidth={1.7} /> },
+      { id: 'mcp', label: 'MCP Servers', icon: <Box size={21} strokeWidth={1.7} /> },
+      { id: 'skills', label: 'Skills', icon: <Book size={21} strokeWidth={1.7} /> },
+      { id: 'subagents', label: 'Subagents', icon: <Users size={21} strokeWidth={1.7} /> },
+      { id: 'prompts', label: 'Prompts', icon: <MessageSquare size={21} strokeWidth={1.7} /> },
+      { id: 'tools', label: 'Available Tools', icon: <Wrench size={21} strokeWidth={1.7} /> },
+    ],
+    [
+      { id: 'execution', label: 'Execution Channel', icon: <Zap size={21} strokeWidth={1.7} /> },
+      { id: 'container', label: 'Container & images', icon: <HardDrive size={21} strokeWidth={1.7} /> },
+      { id: 'proxy', label: 'Proxy', icon: <Globe size={21} strokeWidth={1.7} /> },
+      { id: 'remoteServers', label: 'Remote servers', icon: <Server size={21} strokeWidth={1.7} /> },
+      { id: 'remoteEnvironments', label: 'Remote environments', icon: <Cloud size={21} strokeWidth={1.7} /> },
+    ],
+    [
+      { id: 'permissions', label: 'Permissions', icon: <Lock size={21} strokeWidth={1.7} /> },
+      { id: 'appPermissions', label: 'App permissions', icon: <Shield size={21} strokeWidth={1.7} /> },
+      { id: 'backgroundRun', label: 'Background running', icon: <RefreshCw size={21} strokeWidth={1.7} /> },
+    ],
+    [
+      { id: 'tokenStats', label: 'Token statistics', icon: <BarChart3 size={21} strokeWidth={1.7} /> },
+      { id: 'storage', label: 'Storage', icon: <PieChart size={21} strokeWidth={1.7} /> },
+      { id: 'performance', label: 'Performance', icon: <Activity size={21} strokeWidth={1.7} /> },
+      { id: 'backup', label: 'Backup', icon: <Save size={21} strokeWidth={1.7} /> },
+      { id: 'log', label: 'Log', icon: <FileText size={21} strokeWidth={1.7} /> },
+    ],
+    [
+      { id: 'userGuide', label: 'User guide', icon: <BookOpen size={21} strokeWidth={1.7} /> },
+      { id: 'onboarding', label: 'Re-run onboarding', icon: <Zap size={21} strokeWidth={1.7} /> },
+      { id: 'about', label: 'About', icon: <Info size={21} strokeWidth={1.7} /> },
+    ],
+  ];
+
+  return (
+    <div ref={scrollRef} className="fixed inset-0 z-40 overflow-y-auto overscroll-contain bg-[var(--vyme-bg)]">
+      <div className="mx-auto min-h-full w-full max-w-[680px] px-4 pt-3 pb-16">
+        {/* Top bar */}
+        <div className="flex items-center gap-1">
+          <BackButton onClick={back} />
+          {isMenu && <h1 className="font-serif-app text-[29px] font-semibold leading-none tracking-tight">Settings</h1>}
+        </div>
+
+        {isMenu && (
+          <div className="mt-7 space-y-5">
+            {groups.map((group, gi) => (
+              <div key={gi} className="space-y-[3px]">
+                {group.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => openSettings(item.id)}
+                    className="flex h-[56px] w-full items-center gap-4 rounded-[16px] bg-[var(--vyme-surface)] px-4 text-left transition hover:bg-[var(--vyme-surface-2)]"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-[var(--vyme-text)]">{item.icon}</span>
+                    <span className="min-w-0 flex-1 truncate font-sans-app text-[17px] text-[var(--vyme-text)]">{item.label}</span>
+                    {item.trailing && <span className="shrink-0 font-sans-app text-[14px] text-[var(--vyme-muted)]">{item.trailing}</span>}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {section === 'providers' && <ProvidersSection onTitleChange={setProviderTitle} />}
+
+        {section === 'preferences' && settings && (
+          <PreferencesSection settings={settings} onCommit={commitSettings} />
+        )}
+
+        {section === 'appearance' && settings && config && (
+          <AppearanceSection
+            settings={settings}
+            onCommit={commitSettings}
+          />
+        )}
+
+        {section === 'terminal' && settings && (
+          <TerminalSection settings={settings} onCommit={commitSettings} />
+        )}
+
+        {section === 'background' && (
+          <SimpleSection
+            title="Background image"
+            icon={<ImageIcon size={20} />}
+            description="Custom chat background images are not part of the web v1. The chat uses your selected theme colors instead."
+          />
+        )}
+
+        {section === 'language' && (
+          <div>
+            <SectionTitle title="Language" />
+            <Card>
+              <div className="flex items-center justify-between px-4 py-3.5">
+                <div>
+                  <div className="font-interface text-[15px]">English</div>
+                  <div className="mt-0.5 font-sans-app text-[12.5px] text-[var(--vyme-muted)]">The web version currently ships with English only.</div>
+                </div>
+                <span className="rounded-full bg-[#4ade80]/15 px-2.5 py-1 font-interface text-[12px] text-[#4ade80]">Active</span>
+              </div>
+            </Card>
+          </div>
+        )}
+
+        {section === 'defaultModels' && config && (
+          <DefaultModelsSection config={config} />
+        )}
+
+        {section === 'prompts' && <PromptsSection />}
+
+        {section === 'tools' && <ToolsSection />}
+
+        {section === 'permissions' && config && (
+          <PermissionsSection config={config} />
+        )}
+
+        {section === 'tokenStats' && <TokenStatsSection />}
+
+        {section === 'storage' && (
+          <div>
+            <SectionTitle title="Storage" subtitle="Where Vyme keeps your data on this machine." />
+            <Card>
+              <KVRow label="Workspace folder" value={health?.workspace || '…'} />
+              <KVRow label="Config folder" value={health?.configDir || '~/.vyme'} />
+              <KVRow label="Config file" value={health?.configFile || '~/.vyme/vyme.json'} />
+              <KVRow label="Sessions" value="<config folder>/sessions/*.json" />
+              <KVRow label="Usage stats" value="<config folder>/usage.json" />
+              <KVRow label="Attachments" value="<config folder>/attachments/" />
+              <KVRow label="Tool output" value="<config folder>/tool-output/" />
+              <KVRow label="Memory / skills / custom prompts" value="<config folder>/memory, skills, prompts.custom" />
+            </Card>
+          </div>
+        )}
+
+        {section === 'backup' && config && <BackupSection config={config} />}
+
+        {section === 'userGuide' && <UserGuideSection />}
+
+        {section === 'onboarding' && (
+          <SimpleSection
+            title="Re-run onboarding"
+            icon={<Zap size={20} />}
+            description="The web version skips onboarding and opens directly on the chat screen. To get started, add an AI vendor in Settings → AI Vendors and pick a model from the chat composer."
+            action={
+              <button
+                type="button"
+                onClick={() => openSettings('providers')}
+                className="rounded-full bg-white px-4 py-2 font-interface text-[13.5px] font-medium text-black hover:bg-white/90"
+              >
+                Open AI Vendors
+              </button>
+            }
+          />
+        )}
+
+        {section === 'about' && <AboutSection />}
+
+        {section === 'permissions' && !config && <LoadingBlock />}
+
+        {['mcp', 'skills', 'subagents', 'execution', 'container', 'proxy', 'remoteServers', 'remoteEnvironments', 'appPermissions', 'backgroundRun', 'performance', 'log'].includes(section) && (
+          <PlaceholderSection section={section} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------- shared bits ----------------
+
+function SectionTitle({ title, subtitle }: { title: string; subtitle?: string }) {
+  return (
+    <div className="mb-6 mt-6">
+      <h1 className="font-serif-app text-[32px] font-semibold leading-tight text-[var(--vyme-text)]">{title}</h1>
+      {subtitle && <p className="mt-1.5 font-sans-app text-[13.5px] leading-relaxed text-[var(--vyme-muted)]">{subtitle}</p>}
+    </div>
+  );
+}
+
+function Card({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <div className={cn('overflow-hidden rounded-[18px] bg-[var(--vyme-surface)]', className)}>{children}</div>;
+}
+
+function LoadingBlock() {
+  return (
+    <div className="flex justify-center py-10 text-[var(--vyme-muted)]">
+      <Spinner size={20} />
+    </div>
+  );
+}
+
+const inputCls =
+  'w-full rounded-[12px] border border-[var(--vyme-border)] bg-white/[0.04] px-3.5 py-2.5 font-sans-app text-[15px] text-[var(--vyme-text)] outline-none placeholder:text-[var(--vyme-subtle)] focus:border-white/30';
+
+function Row({
+  title,
+  description,
+  children,
+  border = true,
+}: {
+  title: string;
+  description?: string;
+  children?: React.ReactNode;
+  border?: boolean;
+}) {
+  return (
+    <div className={cn('flex items-start justify-between gap-4 px-4 py-3.5', border && 'border-t border-[var(--vyme-border)]')}>
+      <div className="min-w-0 flex-1">
+        <div className="font-interface text-[14.5px] text-[var(--vyme-text)]">{title}</div>
+        {description && <div className="mt-0.5 font-sans-app text-[12.5px] leading-relaxed text-[var(--vyme-muted)]">{description}</div>}
+      </div>
+      {children && <div className="shrink-0 pt-0.5">{children}</div>}
+    </div>
+  );
+}
+
+function NumberField({
+  value,
+  onCommit,
+  min,
+  max,
+  step = 1,
+  suffix,
+}: {
+  value: number;
+  onCommit: (v: number) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  suffix?: string;
+}) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const commit = () => {
+    let n = Number(text);
+    if (!Number.isFinite(n)) n = value;
+    if (min != null) n = Math.max(min, n);
+    if (max != null) n = Math.min(max, n);
+    n = Math.round(n / step) * step;
+    setText(String(n));
+    if (n !== value) onCommit(n);
+  };
+  return (
+    <div className="flex items-center gap-1.5">
+      <input
+        type="number"
+        inputMode="numeric"
+        value={text}
+        min={min}
+        max={max}
+        step={step}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        }}
+        className="w-[86px] rounded-[10px] border border-[var(--vyme-border)] bg-white/[0.04] px-2.5 py-1.5 text-right font-mono-app text-[13px] text-[var(--vyme-text)] outline-none focus:border-white/30"
+      />
+      {suffix && <span className="font-interface text-[12.5px] text-[var(--vyme-muted)]">{suffix}</span>}
+    </div>
+  );
+}
+
+function RangeField({
+  value,
+  onCommit,
+  min,
+  max,
+  step = 1,
+  suffix,
+}: {
+  value: number;
+  onCommit: (v: number) => void;
+  min: number;
+  max: number;
+  step?: number;
+  suffix?: string;
+}) {
+  const [local, setLocal] = useState(value);
+  useEffect(() => setLocal(value), [value]);
+  return (
+    <div className="flex items-center gap-3">
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={local}
+        onChange={(e) => setLocal(Number(e.target.value))}
+        onPointerUp={() => local !== value && onCommit(local)}
+        onTouchEnd={() => local !== value && onCommit(local)}
+        onKeyUp={() => local !== value && onCommit(local)}
+        className="h-1.5 w-[170px] cursor-pointer"
+      />
+      <span className="w-10 text-right font-mono-app text-[13px] text-[var(--vyme-text-2)]">
+        {local}
+        {suffix || ''}
+      </span>
+    </div>
+  );
+}
+
+// ---------------- Preferences ----------------
+
+function PreferencesSection({ settings, onCommit }: { settings: VymeSettings; onCommit: (p: Partial<VymeSettings>) => Promise<void> }) {
+  return (
+    <div>
+      <SectionTitle title="Preferences" subtitle="Global behavior of the agent and chat composer." />
+      <div className="space-y-4">
+        <Card>
+          <Row title="Enter to send" description={settings.enterToSend ? 'Enter sends the message, Shift+Enter adds a new line.' : 'Enter adds a new line, Ctrl/Cmd+Enter sends.'}>
+            <Toggle checked={settings.enterToSend} onChange={(v) => void onCommit({ enterToSend: v })} size="sm" />
+          </Row>
+          <Row title="Show reasoning" description="Show model thinking traces as a collapsible row in the chat.">
+            <Toggle checked={settings.showReasoning} onChange={(v) => void onCommit({ showReasoning: v })} size="sm" />
+          </Row>
+          <Row title="Task bar position" description="Where the live task list (todo bar) is shown.">
+            <div className="w-[230px] max-w-[52vw]">
+              <Segmented
+                value={settings.todoDisplayPosition}
+                onChange={(v) => void onCommit({ todoDisplayPosition: v as VymeSettings['todoDisplayPosition'] })}
+                options={[
+                  { value: 'below_title', label: 'Top' },
+                  { value: 'above_input', label: 'Bottom' },
+                  { value: 'off', label: 'Off' },
+                ]}
+              />
+            </div>
+          </Row>
+        </Card>
+
+        <Card>
+          <Row title="Compaction threshold" description="Compact the session automatically when estimated context usage passes this share of the window.">
+            <RangeField value={settings.compactionThreshold} min={10} max={95} suffix="%" onCommit={(v) => void onCommit({ compactionThreshold: v })} />
+          </Row>
+          <Row title="Context window override" description="0 = automatic from model name. Set a value (tokens) to override context budget and compaction math.">
+            <NumberField value={settings.contextWindowOverride || 0} min={0} max={4000000} step={1000} onCommit={(v) => void onCommit({ contextWindowOverride: v })} />
+          </Row>
+        </Card>
+
+        <Card>
+          <Row title="Max network retries" description="How many times to retry a failed model request (rate limits, 5xx, network drops).">
+            <NumberField value={settings.maxNetworkRetries} min={0} max={10} onCommit={(v) => void onCommit({ maxNetworkRetries: v })} />
+          </Row>
+          <Row title="First byte timeout" description="Give up on a request if the provider sends nothing for this long.">
+            <NumberField value={settings.firstByteTimeoutSec} min={5} max={600} suffix="s" onCommit={(v) => void onCommit({ firstByteTimeoutSec: v })} />
+          </Row>
+          <Row title="Stream idle timeout" description="Abort the stream if no new data arrives for this long. 0 turns it off.">
+            <NumberField value={settings.streamIdleTimeoutSec} min={0} max={600} suffix="s" onCommit={(v) => void onCommit({ streamIdleTimeoutSec: v })} />
+          </Row>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Appearance ----------------
+
+function AppearanceSection({
+  settings,
+  onCommit,
+}: {
+  settings: VymeSettings;
+  onCommit: (p: Partial<VymeSettings>) => Promise<void>;
+}) {
+  return (
+    <div>
+      <SectionTitle title="Appearance" subtitle="Theme mode and color preset for the whole app." />
+      <div className="space-y-5">
+        <Card>
+          <div className="px-4 py-3.5">
+            <div className="mb-2.5 font-interface text-[14.5px]">Theme mode</div>
+            <Segmented
+              value={settings.theme}
+              onChange={(v) => {
+                const mode = v as VymeSettings['theme'];
+                applyTheme({ theme: mode, themePreset: settings.themePreset });
+                void onCommit({ theme: mode });
+              }}
+              options={[
+                { value: 'auto', label: 'Auto' },
+                { value: 'dark', label: 'Dark' },
+                { value: 'light', label: 'Light' },
+              ]}
+            />
+            <div className="mt-2 font-sans-app text-[12.5px] text-[var(--vyme-muted)]">Auto follows your system light/dark setting.</div>
+          </div>
+        </Card>
+
+        <div>
+          <div className="mb-3 px-1 font-interface text-[12px] font-semibold uppercase tracking-wider text-[var(--vyme-muted)]">Color preset</div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {THEME_PRESETS.map((preset) => {
+              const active = settings.themePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    applyTheme({ theme: settings.theme, themePreset: preset.id });
+                    void onCommit({ themePreset: preset.id });
+                  }}
+                  className={cn(
+                    'overflow-hidden rounded-[16px] border bg-[var(--vyme-surface)] p-3 text-left transition',
+                    active ? 'border-white/60 ring-1 ring-white/25' : 'border-[var(--vyme-border)] hover:border-white/25',
+                  )}
+                >
+                  <div className="flex h-12 overflow-hidden rounded-[10px]">
+                    {preset.swatches.map((c) => (
+                      <div key={c} className="flex-1" style={{ background: c }} />
+                    ))}
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between">
+                    <span className="font-interface text-[14px] text-[var(--vyme-text)]">{preset.label}</span>
+                    {active && <span className="h-2 w-2 rounded-full bg-[#4ade80]" />}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-3 px-1 font-sans-app text-[12.5px] text-[var(--vyme-muted)]">Light mode uses a warm off-white surface on top of the selected preset.</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Terminal ----------------
+
+function TerminalSection({ settings, onCommit }: { settings: VymeSettings; onCommit: (p: Partial<VymeSettings>) => Promise<void> }) {
+  return (
+    <div>
+      <SectionTitle title="Terminal Settings" subtitle="Appearance and behavior of the integrated Terminal screen." />
+      <Card>
+        <div className="px-4 py-3.5">
+          <div className="mb-1.5 font-interface text-[14.5px]">Terminal theme</div>
+          <select
+            value={settings.terminalTheme || 'termius_dark'}
+            onChange={(e) => void onCommit({ terminalTheme: e.target.value })}
+            className={cn(inputCls)}
+          >
+            {Object.entries(TERMINAL_THEMES).map(([id, theme]) => (
+              <option key={id} value={id} className="bg-[#1a1a1a]">
+                {theme.label}
+              </option>
+            ))}
+          </select>
+          <div className="mt-2 font-sans-app text-[12.5px] text-[var(--vyme-muted)]">Applies to new and open terminal tabs.</div>
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+// ---------------- Default Models ----------------
+
+function DefaultModelsSection({ config }: { config: VymeConfig }) {
+  const saveConfig = useStore((s) => s.saveConfig);
+  const showToast = useStore((s) => s.showToast);
+  const providers = config.providers.filter((p) => p.isEnabled && p.models.length > 0);
+  const defaultProvider = providers.find((p) => p.id === config.defaultProviderId) || providers[0];
+
+  const update = async (next: VymeConfig) => {
+    try {
+      await saveConfig(next);
+      showToast('Default models saved');
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const helperDefs: { key: 'compaction' | 'title' | 'vision' | 'reviewer'; label: string; description: string }[] = [
+    { key: 'compaction', label: 'Compaction model', description: 'Summarizes old context when the session gets long. Falls back to the main model.' },
+    { key: 'title', label: 'Title & prompts model', description: 'Generates chat titles and refines system prompts. Falls back to the main model.' },
+    { key: 'vision', label: 'Vision model', description: 'Analyzes images. Falls back to the main model.' },
+    { key: 'reviewer', label: 'AI reviewer model', description: 'Optional safety review for high-risk commands before permission prompts.' },
+  ];
+
+  return (
+    <div>
+      <SectionTitle title="Default Models" subtitle="Used for new chats. Each chat can still override its model from the composer menu." />
+      {providers.length === 0 ? (
+        <div className="rounded-[18px] border border-dashed border-[var(--vyme-border)] px-5 py-8 text-center font-sans-app text-[14px] text-[var(--vyme-muted)]">
+          No enabled vendor with models yet. Add one under AI Vendors first.
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <Card>
+            <div className="space-y-3 p-4">
+              <div className="font-interface text-[12px] font-semibold uppercase tracking-wider text-[var(--vyme-muted)]">Main model</div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block">
+                  <span className="mb-1.5 block font-interface text-[12.5px] text-[var(--vyme-text-2)]">Vendor</span>
+                  <select
+                    value={defaultProvider?.id || ''}
+                    onChange={(e) => {
+                      const p = providers.find((x) => x.id === e.target.value);
+                      if (!p) return;
+                      void update({ ...config, defaultProviderId: p.id, defaultModel: p.selectedModel || p.defaultModel || p.models[0] });
+                    }}
+                    className={inputCls}
+                  >
+                    {providers.map((p) => (
+                      <option key={p.id} value={p.id} className="bg-[#1a1a1a]">
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1.5 block font-interface text-[12.5px] text-[var(--vyme-text-2)]">Model</span>
+                  <select
+                    value={config.defaultModel || defaultProvider.models[0]}
+                    onChange={(e) => void update({ ...config, defaultProviderId: defaultProvider.id, defaultModel: e.target.value })}
+                    className={cn(inputCls, 'font-mono-app text-[13px]')}
+                  >
+                    {defaultProvider.models.map((m) => (
+                      <option key={m} value={m} className="bg-[#1a1a1a]">
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </div>
+          </Card>
+
+          <Card>
+            <div className="px-4 pb-1 pt-3.5 font-interface text-[12px] font-semibold uppercase tracking-wider text-[var(--vyme-muted)]">Helper models</div>
+            {helperDefs.map((h) => {
+              const current: HelperModelRef | undefined = config.helperModels?.[h.key];
+              const value = current ? `${current.providerId}::${current.model}` : '';
+              return (
+                <Row key={h.key} title={h.label} description={h.description}>
+                  <select
+                    value={value}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      let ref: HelperModelRef | undefined;
+                      if (v) {
+                        const idx = v.indexOf('::');
+                        ref = { providerId: v.slice(0, idx), model: v.slice(idx + 2) };
+                      }
+                      void update({ ...config, helperModels: { ...config.helperModels, [h.key]: ref } });
+                    }}
+                    className="w-[200px] max-w-[48vw] rounded-[10px] border border-[var(--vyme-border)] bg-white/[0.04] px-2.5 py-1.5 font-mono-app text-[12px] text-[var(--vyme-text)] outline-none focus:border-white/30"
+                  >
+                    <option value="" className="bg-[#1a1a1a]">
+                      Same as main model
+                    </option>
+                    {providers.flatMap((p) =>
+                      p.models.map((m) => (
+                        <option key={`${p.id}::${m}`} value={`${p.id}::${m}`} className="bg-[#1a1a1a]">
+                          {p.name} · {m}
+                        </option>
+                      )),
+                    )}
+                  </select>
+                </Row>
+              );
+            })}
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------- Prompts ----------------
+
+function PromptsSection() {
+  const showToast = useStore((s) => s.showToast);
+  const [list, setList] = useState<PromptFragment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [content, setContent] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = async (keepSelection?: string | null) => {
+    setLoading(true);
+    try {
+      const res = await getJson<PromptFragment[]>('/api/prompts');
+      setList(Array.isArray(res) ? res : []);
+      const pick = keepSelection && res.some((f) => f.name === keepSelection) ? keepSelection : null;
+      if (pick) {
+        const f = res.find((x) => x.name === pick)!;
+        setSelected(pick);
+        setContent(f.content);
+      }
+    } catch (e) {
+      showToast(`Could not load prompts: ${(e as Error).message}`, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const selectedFragment = selected ? list.find((f) => f.name === selected) : null;
+
+  const pick = (f: PromptFragment) => {
+    setSelected(f.name);
+    setContent(f.content);
+  };
+
+  const save = async () => {
+    if (!selected) return;
+    setSaving(true);
+    try {
+      await putJson(`/api/prompts/${encodeURIComponent(selected)}`, { content });
+      showToast('Prompt saved');
+      await load(selected);
+    } catch (e) {
+      showToast(`Save failed: ${(e as Error).message}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const reset = async () => {
+    if (!selected) return;
+    setSaving(true);
+    try {
+      await deleteJson(`/api/prompts/${encodeURIComponent(selected)}`);
+      showToast('Reset to built-in prompt');
+      await load(selected);
+    } catch (e) {
+      showToast(`Reset failed: ${(e as Error).message}`, 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div>
+      <SectionTitle
+        title="Prompts"
+        subtitle="System prompt fragments. Edits are saved as custom overrides under ~/.vyme/prompts.custom and take effect on the next message."
+      />
+      {loading && list.length === 0 ? (
+        <LoadingBlock />
+      ) : selected ? (
+        <div>
+          <div className="mb-3 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSelected(null);
+                void load();
+              }}
+              className="flex items-center gap-1.5 rounded-full border border-[var(--vyme-border)] bg-white/[0.04] px-3.5 py-2 font-interface text-[13px] text-[var(--vyme-text)] hover:bg-white/[0.08]"
+            >
+              ← All prompts
+            </button>
+            <span className="min-w-0 flex-1 truncate font-mono-app text-[12.5px] text-[var(--vyme-muted)]">{selected}</span>
+            {selectedFragment?.overridden && (
+              <span className="rounded-full bg-[#6aabf1]/15 px-2.5 py-1 font-interface text-[11px] text-[#6aabf1]">Customized</span>
+            )}
+          </div>
+          <textarea
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            spellCheck={false}
+            className="h-[52vh] w-full resize-y rounded-[16px] border border-[var(--vyme-border)] bg-[#121212] p-4 font-mono-app text-[12.5px] leading-relaxed text-[var(--vyme-text)] outline-none focus:border-white/30"
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => void save()}
+              disabled={saving}
+              className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 font-interface text-[13.5px] font-medium text-black hover:bg-white/90 disabled:opacity-50"
+            >
+              {saving ? <Spinner size={13} /> : <Save size={14} />} Save override
+            </button>
+            {selectedFragment?.overridden && (
+              <button
+                type="button"
+                onClick={() => void reset()}
+                disabled={saving}
+                className="inline-flex items-center gap-2 rounded-full border border-[var(--vyme-border)] bg-white/[0.04] px-4 py-2 font-interface text-[13.5px] text-[var(--vyme-text)] hover:bg-white/[0.08] disabled:opacity-50"
+              >
+                <RefreshCw size={14} /> Reset to built-in
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {list.map((f) => (
+            <button
+              key={f.name}
+              type="button"
+              onClick={() => pick(f)}
+              className="flex w-full items-center gap-3 rounded-[14px] bg-[var(--vyme-surface)] px-4 py-3 text-left transition hover:bg-[var(--vyme-surface-2)]"
+            >
+              <FileText size={17} className="shrink-0 text-[var(--vyme-muted)]" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-interface text-[14.5px] text-[var(--vyme-text)]">{f.name}</span>
+                <span className="mt-0.5 block truncate font-sans-app text-[12px] text-[var(--vyme-muted)]">
+                  {f.content.replace(/\s+/g, ' ').slice(0, 110)}
+                </span>
+              </span>
+              {f.overridden ? (
+                <span className="shrink-0 rounded-full bg-[#6aabf1]/15 px-2.5 py-1 font-interface text-[11px] text-[#6aabf1]">Customized</span>
+              ) : (
+                <span className="shrink-0 rounded-full bg-white/[0.07] px-2.5 py-1 font-interface text-[11px] text-[var(--vyme-muted)]">Built-in</span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------- Tools ----------------
+
+function ToolsSection() {
+  const [items, setItems] = useState<ToolCatalogItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    getJson<ToolCatalogItem[]>('/api/tools')
+      .then((res) => setItems(Array.isArray(res) ? res : []))
+      .catch(() => setItems([]))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return items.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.title || '').toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q));
+  }, [items, query]);
+
+  const availableCount = items.filter((t) => t.available).length;
+
+  return (
+    <div>
+      <SectionTitle title="Available Tools" subtitle={`${availableCount} of ${items.length} catalog tools are active in the web version.`} />
+      {loading ? (
+        <LoadingBlock />
+      ) : (
+        <>
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tools" className={cn(inputCls, 'mb-3')} />
+          <div className="space-y-2">
+            {filtered.map((t) => (
+              <div
+                key={t.name}
+                className={cn('rounded-[16px] bg-[var(--vyme-surface)] px-4 py-3.5', !t.available && 'opacity-55')}
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono-app text-[13px] text-[var(--vyme-text)]">{t.name}</span>
+                  {t.category && <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-interface text-[11px] text-[var(--vyme-text-2)]">{t.category}</span>}
+                  {t.permission && <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-interface text-[11px] text-[var(--vyme-muted)]">{t.permission}</span>}
+                  <span className="flex-1" />
+                  {t.available ? (
+                    <span className="rounded-full bg-[#4ade80]/15 px-2.5 py-0.5 font-interface text-[11px] text-[#4ade80]">Available</span>
+                  ) : (
+                    <span className="rounded-full bg-white/[0.07] px-2.5 py-0.5 font-interface text-[11px] text-[var(--vyme-muted)]">Not in web v1</span>
+                  )}
+                </div>
+                <div className="mt-1.5 font-sans-app text-[13.5px] leading-relaxed text-[var(--vyme-text-2)]">{t.title || t.description}</div>
+                {t.title && t.description && <div className="mt-1 font-sans-app text-[12.5px] leading-relaxed text-[var(--vyme-muted)]">{t.description}</div>}
+              </div>
+            ))}
+            {filtered.length === 0 && <div className="py-8 text-center font-sans-app text-[13px] text-[var(--vyme-muted)]">No tools match.</div>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------------- Permissions ----------------
+
+function PermissionsSection({ config }: { config: VymeConfig }) {
+  const saveConfig = useStore((s) => s.saveConfig);
+  const showToast = useStore((s) => s.showToast);
+
+  const commit = async (next: VymeConfig['permissions']) => {
+    try {
+      await saveConfig({ ...config, permissions: next });
+    } catch {
+      /* ignore */
+    }
+  };
+
+  return (
+    <div>
+      <SectionTitle
+        title="Permissions"
+        subtitle='Tool permission rules. "Always" choices from the confirmation card add allow rules here; deny rules block matching calls immediately.'
+      />
+      <div className="space-y-4">
+        {(['allow', 'deny'] as const).map((kind) => (
+          <Card key={kind}>
+            <div className="flex items-center justify-between px-4 py-3">
+              <div className="flex items-center gap-2">
+                <span className="font-interface text-[14.5px]">{kind === 'allow' ? 'Allow rules' : 'Deny rules'}</span>
+                <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-mono-app text-[11px] text-[var(--vyme-muted)]">{config.permissions[kind].length}</span>
+              </div>
+              {(config.permissions[kind].length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void commit({ ...config.permissions, [kind]: [] });
+                    showToast(`${kind === 'allow' ? 'Allow' : 'Deny'} rules cleared`);
+                  }}
+                  className="font-interface text-[12.5px] text-[#f87171] hover:underline"
+                >
+                  Clear all
+                </button>
+              )}
+            </div>
+            <div className="border-t border-[var(--vyme-border)]">
+              {config.permissions[kind].length === 0 ? (
+                <div className="px-4 py-3.5 font-sans-app text-[13px] text-[var(--vyme-muted)]">{kind === 'allow' ? 'No allow rules yet.' : 'No deny rules yet.'}</div>
+              ) : (
+                config.permissions[kind].map((rule, i) => (
+                  <div key={`${rule}_${i}`} className={cn('flex items-center gap-2 px-4 py-2.5', i > 0 && 'border-t border-[var(--vyme-border)]')}>
+                    <span className="min-w-0 flex-1 break-all font-mono-app text-[12px] text-[var(--vyme-text-2)]">{rule}</span>
+                    <button
+                      type="button"
+                      aria-label="Remove rule"
+                      onClick={() => void commit({ ...config.permissions, [kind]: config.permissions[kind].filter((_, j) => j !== i) })}
+                      className="rounded-full p-1.5 text-[var(--vyme-muted)] hover:bg-white/10 hover:text-[#f87171]"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </Card>
+        ))}
+        <p className="px-1 font-sans-app text-[12.5px] leading-relaxed text-[var(--vyme-muted)]">
+          Note: destructive shell commands (for example rm -rf /, mkfs, dd to a device) are always guarded by the server and can never be auto-approved.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Token statistics ----------------
+
+function TokenStatsSection() {
+  const [usage, setUsage] = useState<TokenUsage | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    getJson<TokenUsage>('/api/usage')
+      .then((u) => setUsage(u))
+      .catch(() => setUsage(null))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const todayKey = useMemo(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }, []);
+
+  if (loading) {
+    return (
+      <div>
+        <SectionTitle title="Token statistics" />
+        <LoadingBlock />
+      </div>
+    );
+  }
+  if (!usage) {
+    return <SimpleSection title="Token statistics" icon={<BarChart3 size={20} />} description="Could not load usage statistics from the server." />;
+  }
+
+  const today = usage.byDay?.[todayKey] || { inputTokens: 0, outputTokens: 0, calls: 0 };
+  const days = Object.entries(usage.byDay || {})
+    .sort((a, b) => (a[0] < b[0] ? 1 : -1))
+    .slice(0, 14);
+  const models = Object.entries(usage.byModel || {}).sort((a, b) => b[1].inputTokens + b[1].outputTokens - (a[1].inputTokens + a[1].outputTokens));
+
+  return (
+    <div>
+      <SectionTitle title="Token statistics" subtitle="Recorded locally in ~/.vyme/usage.json every time a model call finishes." />
+      <div className="grid grid-cols-2 gap-3">
+        <StatCard label="Today · calls" value={String(today.calls)} />
+        <StatCard label="Today · tokens" value={formatTokenCount(today.inputTokens + today.outputTokens)} />
+        <StatCard label="All time · calls" value={String(usage.calls)} />
+        <StatCard label="All time · tokens" value={formatTokenCount(usage.inputTokens + usage.outputTokens)} />
+      </div>
+
+      <div className="mt-4">
+        <Card>
+          <KVRow label="All-time input tokens" value={usage.inputTokens.toLocaleString()} mono />
+          <KVRow label="All-time output tokens" value={usage.outputTokens.toLocaleString()} mono />
+          <KVRow label="Cached input tokens" value={usage.cachedInputTokens.toLocaleString()} mono />
+          <KVRow label="Estimated cost" value="Depends on vendor pricing — not calculated in web v1" last />
+        </Card>
+      </div>
+
+      <div className="mt-6 mb-2.5 px-1 font-interface text-[12px] font-semibold uppercase tracking-wider text-[var(--vyme-muted)]">By model</div>
+      {models.length === 0 ? (
+        <div className="rounded-[16px] bg-[var(--vyme-surface)] px-4 py-5 text-center font-sans-app text-[13px] text-[var(--vyme-muted)]">No model calls recorded yet.</div>
+      ) : (
+        <Card>
+          {models.map(([model, m], i) => (
+            <div key={model} className={cn('flex items-center gap-3 px-4 py-3', i > 0 && 'border-t border-[var(--vyme-border)]')}>
+              <span className="min-w-0 flex-1 truncate font-mono-app text-[12.5px] text-[var(--vyme-text)]">{model}</span>
+              <span className="shrink-0 text-right font-mono-app text-[11.5px] text-[var(--vyme-muted)]">
+                {m.calls} calls · ↑{formatTokenCount(m.inputTokens)} ↓{formatTokenCount(m.outputTokens)}
+              </span>
+            </div>
+          ))}
+        </Card>
+      )}
+
+      {days.length > 0 && (
+        <>
+          <div className="mt-6 mb-2.5 px-1 font-interface text-[12px] font-semibold uppercase tracking-wider text-[var(--vyme-muted)]">Recent days</div>
+          <Card>
+            {days.map(([day, d], i) => (
+              <div key={day} className={cn('flex items-center gap-3 px-4 py-2.5', i > 0 && 'border-t border-[var(--vyme-border)]')}>
+                <span className="flex-1 font-mono-app text-[12.5px] text-[var(--vyme-text-2)]">{day}{day === todayKey ? ' · today' : ''}</span>
+                <span className="font-mono-app text-[11.5px] text-[var(--vyme-muted)]">
+                  {d.calls} calls · ↑{formatTokenCount(d.inputTokens)} ↓{formatTokenCount(d.outputTokens)}
+                </span>
+              </div>
+            ))}
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}
+
+function StatCard({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-[18px] bg-[var(--vyme-surface)] px-4 py-4">
+      <div className="font-interface text-[12px] text-[var(--vyme-muted)]">{label}</div>
+      <div className="mt-1 font-serif-app text-[28px] font-semibold leading-none text-[var(--vyme-text)]">{value}</div>
+    </div>
+  );
+}
+
+function KVRow({ label, value, mono, last }: { label: string; value: string; mono?: boolean; last?: boolean }) {
+  return (
+    <div className={cn('flex items-start justify-between gap-4 px-4 py-3', !last && 'border-b border-[var(--vyme-border)]')}>
+      <span className="font-sans-app text-[13.5px] text-[var(--vyme-text-2)]">{label}</span>
+      <span className={cn('max-w-[62%] break-all text-right text-[12.5px] text-[var(--vyme-muted)]', mono ? 'font-mono-app' : 'font-sans-app')}>{value}</span>
+    </div>
+  );
+}
+
+// ---------------- Backup ----------------
+
+function BackupSection({ config }: { config: VymeConfig }) {
+  const saveConfig = useStore((s) => s.saveConfig);
+  const showToast = useStore((s) => s.showToast);
+  const importRef = useRef<HTMLInputElement>(null);
+
+  const download = (name: string, data: unknown) => {
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportAll = async () => {
+    try {
+      const sessions = await getJson<{ id: string }[]>('/api/sessions');
+      const details = [];
+      for (const s of sessions) {
+        try {
+          const res = await getJson<{ detail: unknown }>(`/api/sessions/${s.id}`);
+          details.push(res.detail);
+        } catch {
+          /* skip */
+        }
+      }
+      download(`vyme-backup-${new Date().toISOString().slice(0, 10)}.json`, { exportedAt: Date.now(), config, sessions: details });
+      showToast('Backup downloaded');
+    } catch (e) {
+      showToast(`Backup failed: ${(e as Error).message}`, 'error');
+    }
+  };
+
+  const importConfig = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const incoming = (parsed.config || parsed) as VymeConfig;
+      if (!incoming || !Array.isArray(incoming.providers)) throw new Error('Not a valid Vyme config file');
+      await saveConfig({ ...config, ...incoming, settings: { ...config.settings, ...incoming.settings } });
+      showToast('Config imported');
+    } catch (e) {
+      showToast(`Import failed: ${(e as Error).message}`, 'error');
+    }
+  };
+
+  return (
+    <div>
+      <SectionTitle title="Backup" subtitle="Everything lives in local files under ~/.vyme. Export copies as JSON." />
+      <div className="space-y-3">
+        <button
+          type="button"
+          onClick={() => {
+            download('vyme-config.json', config);
+            showToast('Config downloaded');
+          }}
+          className="flex w-full items-center gap-3 rounded-[16px] bg-[var(--vyme-surface)] px-4 py-3.5 text-left transition hover:bg-[var(--vyme-surface-2)]"
+        >
+          <Download size={18} className="text-[var(--vyme-text-2)]" />
+          <span className="flex-1">
+            <span className="block font-interface text-[14.5px]">Export config</span>
+            <span className="block font-sans-app text-[12.5px] text-[var(--vyme-muted)]">Vendors, keys, default models and settings.</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void exportAll()}
+          className="flex w-full items-center gap-3 rounded-[16px] bg-[var(--vyme-surface)] px-4 py-3.5 text-left transition hover:bg-[var(--vyme-surface-2)]"
+        >
+          <Download size={18} className="text-[var(--vyme-text-2)]" />
+          <span className="flex-1">
+            <span className="block font-interface text-[14.5px]">Export config and all sessions</span>
+            <span className="block font-sans-app text-[12.5px] text-[var(--vyme-muted)]">Full backup including every chat and message.</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => importRef.current?.click()}
+          className="flex w-full items-center gap-3 rounded-[16px] bg-[var(--vyme-surface)] px-4 py-3.5 text-left transition hover:bg-[var(--vyme-surface-2)]"
+        >
+          <Upload size={18} className="text-[var(--vyme-text-2)]" />
+          <span className="flex-1">
+            <span className="block font-interface text-[14.5px]">Import config</span>
+            <span className="block font-sans-app text-[12.5px] text-[var(--vyme-muted)]">Replace vendors and settings from a vyme-config.json file.</span>
+          </span>
+        </button>
+        <input
+          ref={importRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void importConfig(f);
+            e.target.value = '';
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+// ---------------- User guide ----------------
+
+function UserGuideSection() {
+  return (
+    <div>
+      <SectionTitle title="User guide" subtitle="Quick tour of the web version." />
+      <div className="space-y-3 font-sans-app text-[14px] leading-relaxed text-[var(--vyme-text-2)]">
+        <GuideCard title="1 · Connect a model">
+          Open <b>AI Vendors</b>, tap +, pick a preset or Custom provider, paste your API key, fetch or add models, then Save. Set your main model under <b>Default Models</b>.
+        </GuideCard>
+        <GuideCard title="2 · Chat and agent modes">
+          Type in the composer and press Enter. Use the + menu to pick a model, switch between Build / Plan / Ask, or attach files and images. Build can read, write, run commands and use the terminal; Plan and Ask are read-only.
+        </GuideCard>
+        <GuideCard title="3 · Permissions">
+          File writes, edits, shell commands and terminal sessions ask first. Choose Deny, Always (remember for this project) or Allow once. Allow/Deny rules are editable under Settings → Permissions.
+        </GuideCard>
+        <GuideCard title="4 · Workspace">
+          The agent and editor work inside the folder where the server was started. Files outside that folder (except ~/.vyme) are rejected. Open the project files with the floating button above the composer or from the drawer.
+        </GuideCard>
+        <GuideCard title="5 · Slash commands">
+          <span className="font-mono-app text-[12.5px]">/compress</span> compacts the session context, <span className="font-mono-app text-[12.5px]">/init</span> analyzes the workspace and updates AGENTS.md, <span className="font-mono-app text-[12.5px]">/usage</span> shows token usage in the chat.
+        </GuideCard>
+        <GuideCard title="6 · Drawer, editor, terminal, git">
+          The drawer switches Chat / Code lists, opens the Monaco-based editor, a real shell terminal in the workspace, and Git status, diff, log and commit.
+        </GuideCard>
+        <GuideCard title="7 · Config files">
+          Everything is plain JSON under <span className="font-mono-app text-[12.5px]">~/.vyme</span>: <span className="font-mono-app text-[12.5px]">vyme.json</span>, <span className="font-mono-app text-[12.5px]">sessions/</span>, <span className="font-mono-app text-[12.5px]">usage.json</span>, custom prompts, memory and skills.
+        </GuideCard>
+      </div>
+    </div>
+  );
+}
+
+function GuideCard({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-[16px] bg-[var(--vyme-surface)] px-4 py-3.5">
+      <div className="mb-1 font-interface text-[14px] font-medium text-[var(--vyme-text)]">{title}</div>
+      <div>{children}</div>
+    </div>
+  );
+}
+
+// ---------------- About ----------------
+
+function AboutSection() {
+  const health = useStore((s) => s.health);
+  return (
+    <div>
+      <SectionTitle title="About" />
+      <div className="mb-5 flex items-center gap-4 rounded-[20px] bg-[var(--vyme-surface)] p-4">
+        <div className="flex h-14 w-14 items-center justify-center rounded-[16px] bg-white/[0.07] font-display text-[28px] leading-none text-[var(--vyme-text)]">V</div>
+        <div>
+          <div className="font-serif-app text-[21px] font-semibold leading-tight">Vyme Agent Web</div>
+          <div className="mt-0.5 font-interface text-[12.5px] text-[var(--vyme-muted)]">Version {health?.version || '0.1.0'} · web recreation of the Vyme Android agent</div>
+        </div>
+      </div>
+      <Card>
+        <KVRow label="Workspace folder" value={health?.workspace || '…'} mono />
+        <KVRow label="Config folder" value={health?.configDir || '~/.vyme'} mono />
+        <KVRow label="Server" value="Node.js + Express + WebSocket, port 8787" />
+        <KVRow label="Web UI" value="React 19, Vite, Tailwind CSS v4" />
+        <KVRow label="Editor / Terminal" value="Monaco Editor, xterm.js, node-pty" last />
+      </Card>
+      <p className="mt-4 px-1 font-sans-app text-[12.5px] leading-relaxed text-[var(--vyme-muted)]">
+        Original Android app by Abdull247 (github.com/Abdull247/VymeAgent). This web version reimplements the chat, agent loop, settings, editor, terminal and git surfaces for local desktop use.
+      </p>
+    </div>
+  );
+}
+
+// ---------------- Placeholder sections ----------------
+
+const PLACEHOLDERS: Record<string, { title: string; icon: React.ReactNode; description: string }> = {
+  mcp: {
+    title: 'MCP Servers',
+    icon: <Box size={20} />,
+    description: 'Model Context Protocol servers are not supported in web v1. The built-in tools already cover files, search, shell, terminal, web and memory.',
+  },
+  skills: {
+    title: 'Skills',
+    icon: <Book size={20} />,
+    description: 'Skills placed under ~/.vyme/skills/<name>/SKILL.md can be loaded by the agent with the loadSkill tool. Managing and importing skills from the UI is planned for a later version.',
+  },
+  subagents: {
+    title: 'Subagents',
+    icon: <Users size={20} />,
+    description: 'Subagent tasks are not part of web v1. The main agent handles all work in a single loop.',
+  },
+  execution: {
+    title: 'Execution Channel',
+    icon: <Zap size={20} />,
+    description: 'On web there is only one execution channel: commands run directly on this machine, in the workspace folder, through your default shell.',
+  },
+  container: {
+    title: 'Container & images',
+    icon: <HardDrive size={20} />,
+    description: 'Linux containers and image management are not available in web v1. Commands execute on the host inside the workspace.',
+  },
+  proxy: {
+    title: 'Proxy',
+    icon: <Globe size={20} />,
+    description: 'A global HTTP proxy setting is not implemented in web v1. Set HTTPS_PROXY / HTTP_PROXY in the environment before starting the server if you need one.',
+  },
+  remoteServers: {
+    title: 'Remote servers',
+    icon: <Server size={20} />,
+    description: 'Remote SSH servers are not supported in web v1. Start the server on the machine or server you want the agent to work on.',
+  },
+  remoteEnvironments: {
+    title: 'Remote environments',
+    icon: <Cloud size={20} />,
+    description: 'Cloud sandboxes (instaBox and similar) are not available in web v1. The agent runs locally.',
+  },
+  appPermissions: {
+    title: 'App permissions',
+    icon: <Shield size={20} />,
+    description: 'Android runtime permissions do not apply on web. Filesystem access is limited to the workspace folder and ~/.vyme by the server.',
+  },
+  backgroundRun: {
+    title: 'Background running',
+    icon: <RefreshCw size={20} />,
+    description: 'The server keeps an agent turn running while you switch between chats or open the editor, terminal or git screens. Closing the browser tab does not stop a turn that is already running on the server.',
+  },
+  performance: {
+    title: 'Performance',
+    icon: <Activity size={20} />,
+    description: 'Streaming responses are pushed over WebSocket as they arrive. Performance profiling is not built into web v1.',
+  },
+  log: {
+    title: 'Log',
+    icon: <FileText size={20} />,
+    description: 'Server logs are printed in the terminal where you started Vyme. A UI log viewer is planned for a later version.',
+  },
+};
+
+function PlaceholderSection({ section }: { section: string }) {
+  const def = PLACEHOLDERS[section];
+  if (!def) return null;
+  return <SimpleSection title={def.title} icon={def.icon} description={def.description} />;
+}
+
+function SimpleSection({
+  title,
+  icon,
+  description,
+  action,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  description: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div>
+      <SectionTitle title={title} />
+      <div className="rounded-[20px] bg-[var(--vyme-surface)] p-5">
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-white/[0.07] text-[var(--vyme-text-2)]">{icon}</div>
+        <p className="font-sans-app text-[14.5px] leading-relaxed text-[var(--vyme-text-2)]">{description}</p>
+        {action && <div className="mt-4">{action}</div>}
+      </div>
+    </div>
+  );
+}
+

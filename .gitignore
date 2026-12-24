@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.reference/
+*.log
+.vyme/
+.DS_Store
+shots/
+test-demo.txt
+.env
+.env.*
+*.tsbuildinfo

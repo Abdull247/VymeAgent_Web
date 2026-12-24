@@ -1,0 +1,628 @@
+import express from 'express';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { ClientEvent, FileNode, ServerEvent, VymeConfig } from '../shared/types.js';
+import {
+  ASSETS_DIR,
+  ATTACHMENTS_DIR,
+  VYME_DIR,
+  WORKSPACE,
+  appPathLabel,
+  isInsideWorkspace,
+  loadConfig,
+  normalizeProvider,
+  resolveToolPath,
+  saveConfig,
+  updateConfig,
+} from './config.js';
+import {
+  createSession,
+  deleteSession,
+  getSessionDetail,
+  listSessions,
+  loadUsage,
+  patchSession,
+  persistSession,
+} from './sessions.js';
+import {
+  abortRun,
+  compactSession,
+  isRunning,
+  resolvePermissionChoice,
+  resolvePlanApproval,
+  resolveQuestionAnswers,
+  runTurn,
+  setSessionMode,
+} from './agent.js';
+import { broadcast, onServerEvent } from './hub.js';
+import { fetchOpenAIModels } from './providers/index.js';
+import { catalogWithAvailability } from './tools.js';
+import { deleteCustomPrompt, listPromptFragments, resolvePrompt, writeCustomPrompt } from './prompts.js';
+import { closeTerminalSession, createTerminalSession, terminalSessions } from './terminal.js';
+
+const execFileAsync = promisify(execFile);
+
+const PORT = Number(process.env.PORT || 8787);
+const app = express();
+app.use(express.json({ limit: '40mb' }));
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws' });
+
+function sendTo(ws: WebSocket, event: ServerEvent): void {
+  if (ws.readyState === 1) ws.send(JSON.stringify(event));
+}
+
+onServerEvent((event) => {
+  const payload = JSON.stringify(event);
+  for (const client of wss.clients) {
+    if (client.readyState === 1) client.send(payload);
+  }
+});
+
+// ---------------- basic ----------------
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    name: 'Vyme Agent Web',
+    version: '0.1.0',
+    workspace: WORKSPACE,
+    configDir: VYME_DIR,
+    configFile: path.join(VYME_DIR, 'vyme.json'),
+  });
+});
+
+app.get('/api/config', (_req, res) => {
+  res.json(loadConfig());
+});
+
+app.put('/api/config', (req, res) => {
+  try {
+    const incoming = req.body as VymeConfig;
+    const saved = saveConfig(incoming);
+    broadcast({ type: 'config_updated' });
+    res.json(saved);
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.get('/api/presets', (_req, res) => {
+  try {
+    const text = fs.readFileSync(path.join(ASSETS_DIR, 'providers.json'), 'utf8');
+    res.type('json').send(text);
+  } catch {
+    res.json([]);
+  }
+});
+
+app.post('/api/providers/fetch-models', async (req, res) => {
+  try {
+    const body = req.body as Partial<VymeConfig['providers'][number]>;
+    const provider = normalizeProvider({ ...body, name: body.name || 'temp' });
+    const key = provider.apiKey || provider.apiKeys?.[0]?.value || '';
+    if (!provider.baseUrl) return res.status(400).json({ error: 'Base URL is required.' });
+    const models = await fetchOpenAIModels(provider.baseUrl, key, provider.type, provider.customHeaders);
+    res.json({ models });
+  } catch (e) {
+    res.status(502).json({ error: (e as Error).message });
+  }
+});
+
+app.post('/api/providers/test', async (req, res) => {
+  try {
+    const body = req.body as Partial<VymeConfig['providers'][number]>;
+    const provider = normalizeProvider({ ...body, name: body.name || 'temp' });
+    const key = provider.apiKey || provider.apiKeys?.[0]?.value || '';
+    if (!provider.baseUrl) return res.status(400).json({ error: 'Base URL is required.' });
+    const models = await fetchOpenAIModels(provider.baseUrl, key, provider.type, provider.customHeaders);
+    res.json({ ok: true, models_count: models.length, models: models.slice(0, 200), message: `Connected. Found ${models.length} models.` });
+  } catch (e) {
+    res.status(502).json({ ok: false, error: (e as Error).message });
+  }
+});
+
+// ---------------- sessions ----------------
+
+app.get('/api/sessions', (req, res) => {
+  const appMode = req.query.appMode as string | undefined;
+  const sessions = listSessions().filter((s) => !appMode || s.appMode === appMode);
+  res.json(sessions);
+});
+
+app.post('/api/sessions', (req, res) => {
+  const appMode = req.body?.appMode === 'CHAT' ? 'CHAT' : 'CODE';
+  res.json(createSession(appMode));
+});
+
+app.get('/api/sessions/:id', (req, res) => {
+  const detail = getSessionDetail(req.params.id);
+  if (!detail) return res.status(404).json({ error: 'Session not found' });
+  res.json({ detail, running: isRunning(req.params.id) });
+});
+
+app.patch('/api/sessions/:id', (req, res) => {
+  const id = req.params.id;
+  const body = req.body as Record<string, unknown>;
+  if (!getSessionDetail(id)) return res.status(404).json({ error: 'Session not found' });
+  if (typeof body.mode === 'string' && ['BUILD', 'PLAN', 'ASK'].includes(body.mode)) {
+    const session = setSessionMode(id, body.mode as 'BUILD' | 'PLAN' | 'ASK');
+    if (session) return res.json(session);
+  }
+  const patch: Record<string, unknown> = {};
+  for (const key of ['title', 'appMode', 'reasoningEffort', 'providerId', 'model', 'isPinned', 'modeBeforePlan', 'todos']) {
+    if (key in body) patch[key] = body[key];
+  }
+  const session = patchSession(id, patch);
+  if (!session) return res.status(404).json({ error: 'Session not found' });
+  broadcast({ type: 'session_updated', session });
+  res.json(session);
+});
+
+app.delete('/api/sessions/:id', (req, res) => {
+  const id = req.params.id;
+  if (isRunning(id)) abortRun(id);
+  deleteSession(id);
+  broadcast({ type: 'session_deleted', sessionId: id });
+  res.json({ ok: true });
+});
+
+app.post('/api/sessions/:id/compact', async (req, res) => {
+  try {
+    const compacted = await compactSession(req.params.id, true);
+    res.json({ compacted });
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
+  }
+});
+
+app.get('/api/usage', (_req, res) => {
+  res.json(loadUsage());
+});
+
+// ---------------- tools / prompts ----------------
+
+app.get('/api/tools', (_req, res) => {
+  res.json(catalogWithAvailability());
+});
+
+app.get('/api/prompts', (_req, res) => {
+  res.json(listPromptFragments());
+});
+
+app.get('/api/prompts/:name(*)', (req, res) => {
+  try {
+    const name = decodeURIComponent((req.params as unknown as { name: string }).name);
+    res.json({ name, content: resolvePrompt(name) });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.put('/api/prompts/:name(*)', (req, res) => {
+  try {
+    const name = decodeURIComponent((req.params as unknown as { name: string }).name);
+    writeCustomPrompt(name, String(req.body?.content ?? ''));
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.delete('/api/prompts/:name(*)', (req, res) => {
+  try {
+    deleteCustomPrompt(decodeURIComponent((req.params as unknown as { name: string }).name));
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+// ---------------- attachments ----------------
+
+app.post('/api/attachments', (req, res) => {
+  try {
+    const { name, mimeType, dataUrl } = req.body as { name?: string; mimeType?: string; dataUrl?: string };
+    if (!dataUrl) return res.status(400).json({ error: 'dataUrl is required' });
+    const m = /^data:([^;]+);base64,(.*)$/s.exec(dataUrl);
+    if (!m) return res.status(400).json({ error: 'Invalid data URL' });
+    const mime = mimeType || m[1];
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length > 25 * 1024 * 1024) return res.status(413).json({ error: 'File is larger than 25MB' });
+    const original = (name || 'attachment').replace(/[^\w.\-() ]+/g, '_').slice(0, 100);
+    const fileName = `${Date.now()}_${crypto.randomUUID().slice(0, 6)}_${original}`;
+    const abs = path.join(ATTACHMENTS_DIR, fileName);
+    fs.writeFileSync(abs, buf);
+    res.json({
+      id: crypto.randomUUID(),
+      name: original,
+      path: appPathLabel(abs),
+      absPath: abs,
+      mimeType: mime,
+      sizeBytes: buf.length,
+      isImage: mime.startsWith('image/'),
+      dataUrl: mime.startsWith('image/') ? dataUrl : undefined,
+    });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.get('/api/attachments/raw', (req, res) => {
+  try {
+    const p = String(req.query.path || '');
+    const abs = p.startsWith('/') ? p : resolveToolPath(p);
+    if (!abs.startsWith(VYME_DIR + path.sep) && !isInsideWorkspace(abs)) return res.status(403).end();
+    if (!fs.existsSync(abs)) return res.status(404).end();
+    res.sendFile(abs);
+  } catch {
+    res.status(400).end();
+  }
+});
+
+// ---------------- filesystem ----------------
+
+const SKIP_NAMES = new Set(['.git', 'node_modules', 'dist', '.reference', '.next', 'coverage', '.turbo', '.venv', '__pycache__']);
+
+function buildTree(absDir: string, relBase: string, depth: number): FileNode {
+  const name = relBase ? path.basename(relBase) : path.basename(WORKSPACE);
+  const node: FileNode = { name, path: relBase, type: 'dir', children: [] };
+  if (depth <= 0) return node;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(absDir, { withFileTypes: true });
+  } catch {
+    return node;
+  }
+  const sorted = entries
+    .filter((e) => !SKIP_NAMES.has(e.name))
+    .sort((a, b) => {
+      const ad = a.isDirectory() ? 0 : 1;
+      const bd = b.isDirectory() ? 0 : 1;
+      if (ad !== bd) return ad - bd;
+      return a.name.localeCompare(b.name);
+    });
+  for (const entry of sorted) {
+    if (node.children!.length >= 400) break;
+    const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+    const full = path.join(absDir, entry.name);
+    if (entry.isDirectory()) {
+      node.children!.push(buildTree(full, rel, depth - 1));
+    } else if (entry.isFile()) {
+      let size = 0;
+      try {
+        size = fs.statSync(full).size;
+      } catch {
+        /* ignore */
+      }
+      node.children!.push({ name: entry.name, path: rel, type: 'file', size });
+    }
+  }
+  return node;
+}
+
+app.get('/api/fs/tree', (req, res) => {
+  try {
+    const rel = String(req.query.path || '').replace(/^\/+/, '');
+    const abs = rel ? resolveToolPath(rel) : WORKSPACE;
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) return res.status(404).json({ error: 'Directory not found' });
+    res.json(buildTree(abs, rel, rel ? 4 : 3));
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+function isProbablyBinary(buf: Buffer): boolean {
+  const len = Math.min(buf.length, 8000);
+  for (let i = 0; i < len; i++) if (buf[i] === 0) return true;
+  return false;
+}
+
+app.get('/api/fs/file', (req, res) => {
+  try {
+    const rel = String(req.query.path || '');
+    if (!rel) return res.status(400).json({ error: 'path is required' });
+    const abs = resolveToolPath(rel);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) return res.status(404).json({ error: 'File not found' });
+    const stat = fs.statSync(abs);
+    if (stat.size > 3 * 1024 * 1024) return res.status(413).json({ error: 'File is too large to open in the editor (>3MB)' });
+    const buf = fs.readFileSync(abs);
+    if (isProbablyBinary(buf)) return res.status(415).json({ error: 'Binary file cannot be opened in the text editor' });
+    res.json({ path: rel, absPath: abs, label: appPathLabel(abs), content: buf.toString('utf8'), size: stat.size, mtime: stat.mtimeMs });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.put('/api/fs/file', (req, res) => {
+  try {
+    const rel = String(req.body?.path || '');
+    if (!rel) return res.status(400).json({ error: 'path is required' });
+    const abs = resolveToolPath(rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, String(req.body?.content ?? ''), 'utf8');
+    res.json({ ok: true, path: rel, label: appPathLabel(abs) });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.post('/api/fs/create', (req, res) => {
+  try {
+    const rel = String(req.body?.path || '');
+    const type = req.body?.type === 'dir' ? 'dir' : 'file';
+    if (!rel) return res.status(400).json({ error: 'path is required' });
+    const abs = resolveToolPath(rel);
+    if (fs.existsSync(abs)) return res.status(409).json({ error: 'It already exists' });
+    if (type === 'dir') fs.mkdirSync(abs, { recursive: true });
+    else {
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, String(req.body?.content ?? ''), 'utf8');
+    }
+    res.json({ ok: true, path: rel });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.post('/api/fs/rename', (req, res) => {
+  try {
+    const from = resolveToolPath(String(req.body?.from || ''));
+    const to = resolveToolPath(String(req.body?.to || ''));
+    if (!fs.existsSync(from)) return res.status(404).json({ error: 'Source not found' });
+    if (fs.existsSync(to)) return res.status(409).json({ error: 'Target already exists' });
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.renameSync(from, to);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.delete('/api/fs/file', (req, res) => {
+  try {
+    const abs = resolveToolPath(String(req.query.path || ''));
+    if (!fs.existsSync(abs)) return res.status(404).json({ error: 'Not found' });
+    fs.rmSync(abs, { recursive: true, force: true });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+// ---------------- git ----------------
+
+async function git(args: string[], timeout = 20000): Promise<{ stdout: string; stderr: string }> {
+  const res = await execFileAsync('git', args, { cwd: WORKSPACE, timeout, maxBuffer: 8 * 1024 * 1024 });
+  return { stdout: String(res.stdout || ''), stderr: String(res.stderr || '') };
+}
+
+async function isGitRepo(): Promise<boolean> {
+  try {
+    const r = await git(['rev-parse', '--is-inside-work-tree']);
+    return r.stdout.trim() === 'true';
+  } catch {
+    return false;
+  }
+}
+
+app.get('/api/git/status', async (_req, res) => {
+  try {
+    if (!(await isGitRepo())) return res.json({ isRepo: false });
+    const [statusRes, branchRes] = await Promise.all([
+      git(['status', '--porcelain=v1', '-b']),
+      git(['branch', '--show-current']).catch(() => ({ stdout: '', stderr: '' })),
+    ]);
+    const lines = statusRes.stdout.split('\n').filter(Boolean);
+    let branch = branchRes.stdout.trim();
+    let ahead = 0;
+    let behind = 0;
+    const files: { path: string; status: string; staged: boolean }[] = [];
+    for (const line of lines) {
+      if (line.startsWith('##')) {
+        const m = /^## ([^.\s]+)/.exec(line);
+        if (!branch && m) branch = m[1];
+        const am = /ahead (\d+)/.exec(line);
+        const bm = /behind (\d+)/.exec(line);
+        if (am) ahead = Number(am[1]);
+        if (bm) behind = Number(bm[1]);
+        continue;
+      }
+      const index = line[0];
+      const worktree = line[1];
+      let filePath = line.slice(3).trim();
+      if (filePath.includes(' -> ')) filePath = filePath.split(' -> ')[1];
+      if (filePath.startsWith('"') && filePath.endsWith('"')) filePath = filePath.slice(1, -1);
+      const staged = index !== ' ' && index !== '?';
+      const code = worktree !== ' ' ? worktree : index;
+      files.push({ path: filePath, status: code, staged });
+    }
+    // merge staged/unstaged entries for same path: show both? keep distinct but combine if same status.
+    const unique = new Map<string, { path: string; status: string; staged: boolean }>();
+    for (const f of files) {
+      const existing = unique.get(f.path);
+      if (existing) existing.staged = existing.staged || f.staged;
+      else unique.set(f.path, f);
+    }
+    res.json({ isRepo: true, branch, ahead, behind, files: Array.from(unique.values()) });
+  } catch (e) {
+    res.json({ isRepo: false, error: (e as Error).message });
+  }
+});
+
+app.get('/api/git/diff', async (req, res) => {
+  try {
+    if (!(await isGitRepo())) return res.json({ diff: '' });
+    const file = req.query.path ? String(req.query.path) : undefined;
+    const staged = req.query.staged === '1';
+    const args = ['diff', '--no-color'];
+    if (staged) args.push('--cached');
+    if (file) args.push('--', file);
+    else args.push('--', '.');
+    const r = await git(args);
+    res.json({ diff: r.stdout });
+  } catch (e) {
+    res.json({ diff: '', error: (e as Error).message });
+  }
+});
+
+app.get('/api/git/log', async (req, res) => {
+  try {
+    if (!(await isGitRepo())) return res.json({ commits: [] });
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 30));
+    const r = await git(['log', `-n${limit}`, '--pretty=format:%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%D%x1e']);
+    const commits = r.stdout
+      .split('\x1e')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [hash, shortHash, author, date, message, refs] = line.split('\x1f');
+        return { hash, shortHash, author, date, message, refs: refs || '' };
+      });
+    res.json({ commits });
+  } catch (e) {
+    res.json({ commits: [], error: (e as Error).message });
+  }
+});
+
+app.get('/api/git/branches', async (_req, res) => {
+  try {
+    if (!(await isGitRepo())) return res.json({ current: '', branches: [] });
+    const cur = await git(['branch', '--show-current']);
+    const all = await git(['branch', '--format=%(refname:short)']);
+    res.json({ current: cur.stdout.trim(), branches: all.stdout.split('\n').map((s) => s.trim()).filter(Boolean) });
+  } catch (e) {
+    res.json({ current: '', branches: [], error: (e as Error).message });
+  }
+});
+
+app.post('/api/git/commit', async (req, res) => {
+  try {
+    if (!(await isGitRepo())) return res.status(400).json({ error: 'Not a git repository' });
+    const message = String(req.body?.message || '').trim();
+    if (!message) return res.status(400).json({ error: 'Commit message is required' });
+    await git(['add', '-A']);
+    const r = await git(['commit', '-m', message]);
+    res.json({ ok: true, output: `${r.stdout}\n${r.stderr}`.trim() });
+  } catch (e) {
+    const err = e as Error & { stdout?: string; stderr?: string };
+    res.status(400).json({ error: `${err.stderr || err.stdout || err.message}`.trim() });
+  }
+});
+
+app.post('/api/git/checkout', async (req, res) => {
+  try {
+    const branch = String(req.body?.branch || '').trim();
+    if (!branch) return res.status(400).json({ error: 'Branch is required' });
+    const r = await git(['checkout', branch]);
+    res.json({ ok: true, output: `${r.stdout}\n${r.stderr}`.trim() });
+  } catch (e) {
+    const err = e as Error & { stderr?: string };
+    res.status(400).json({ error: (err.stderr || err.message).trim() });
+  }
+});
+
+// ---------------- websocket ----------------
+
+wss.on('connection', (ws) => {
+  sendTo(ws, { type: 'hello', workspace: WORKSPACE, configDir: VYME_DIR });
+  const ownedTerminals = new Set<string>();
+
+  ws.on('message', (raw) => {
+    let event: ClientEvent;
+    try {
+      event = JSON.parse(String(raw)) as ClientEvent;
+    } catch {
+      return;
+    }
+    if (!event || typeof event.type !== 'string') return;
+    switch (event.type) {
+      case 'chat_send': {
+        runTurn(event.sessionId, event.text, event.attachments || []).catch((e) => {
+          const message = (e as Error).message || 'Agent run failed';
+          sendTo(ws, { type: 'agent_done', sessionId: event.sessionId, turnId: '', durationMs: 0, error: message });
+        });
+        break;
+      }
+      case 'abort': {
+        abortRun(event.sessionId);
+        break;
+      }
+      case 'permission_response': {
+        resolvePermissionChoice(event.sessionId, event.requestId, event.choice);
+        break;
+      }
+      case 'question_response': {
+        resolveQuestionAnswers(event.sessionId, event.requestId, event.answers);
+        break;
+      }
+      case 'plan_response': {
+        resolvePlanApproval(event.sessionId, event.requestId, event.approved);
+        break;
+      }
+      case 'terminal_create': {
+        ownedTerminals.add(event.id);
+        if (terminalSessions.has(event.id)) {
+          const s = terminalSessions.get(event.id)!;
+          s.dataHandler = (data) => sendTo(ws, { type: 'terminal_data', id: event.id, data });
+          s.exitHandler = (code) => sendTo(ws, { type: 'terminal_exit', id: event.id, code });
+          if (s.buffer) sendTo(ws, { type: 'terminal_data', id: event.id, data: s.buffer });
+        } else {
+          createTerminalSession(event.id, event.cols || 100, event.rows || 30, {
+            cwd: event.cwd || WORKSPACE,
+            onData: (data) => sendTo(ws, { type: 'terminal_data', id: event.id, data }),
+            onExit: (code) => sendTo(ws, { type: 'terminal_exit', id: event.id, code }),
+          }).catch((e) => {
+            sendTo(ws, { type: 'terminal_data', id: event.id, data: `\r\nFailed to start shell: ${(e as Error).message}\r\n` });
+            sendTo(ws, { type: 'terminal_exit', id: event.id, code: 1 });
+          });
+        }
+        break;
+      }
+      case 'terminal_input': {
+        const s = terminalSessions.get(event.id);
+        s?.write(event.data);
+        break;
+      }
+      case 'terminal_resize': {
+        const s = terminalSessions.get(event.id);
+        s?.resize(event.cols, event.rows);
+        break;
+      }
+      case 'terminal_close': {
+        ownedTerminals.delete(event.id);
+        closeTerminalSession(event.id);
+        break;
+      }
+    }
+  });
+
+  ws.on('close', () => {
+    for (const id of ownedTerminals) closeTerminalSession(id);
+    ownedTerminals.clear();
+  });
+});
+
+// ---------------- static web ----------------
+
+const distDir = path.join(WORKSPACE, 'dist');
+if (fs.existsSync(distDir)) {
+  app.use(express.static(distDir));
+  app.get(/^\/(?!api|ws).*/, (_req, res) => {
+    res.sendFile(path.join(distDir, 'index.html'));
+  });
+}
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Vyme Agent server: http://localhost:${PORT}`);
+  console.log(`Workspace: ${WORKSPACE}`);
+  console.log(`Config: ${path.join(VYME_DIR, 'vyme.json')}`);
+});
+
+export { updateConfig };

@@ -1,0 +1,251 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { ProviderConfig, VymeConfig } from '../shared/types.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export const SERVER_ROOT = path.resolve(__dirname, '..');
+export const ASSETS_DIR = path.join(SERVER_ROOT, 'server', 'assets');
+
+/** Directory the server was started from. All file and shell tools work here. */
+export const WORKSPACE = path.resolve(process.env.VYME_WORKSPACE || process.cwd());
+
+/** Global Vyme home directory (config, sessions, logs, skills). */
+export const VYME_DIR = path.resolve(process.env.VYME_HOME || path.join(os.homedir(), '.vyme'));
+export const CONFIG_FILE = path.join(VYME_DIR, 'vyme.json');
+export const SESSIONS_DIR = path.join(VYME_DIR, 'sessions');
+export const LOGS_DIR = path.join(VYME_DIR, 'logs');
+export const TOOL_OUTPUT_DIR = path.join(VYME_DIR, 'tool-output');
+export const MEMORY_DIR = path.join(VYME_DIR, 'memory');
+export const SKILLS_DIR = path.join(VYME_DIR, 'skills');
+export const CUSTOM_PROMPTS_DIR = path.join(VYME_DIR, 'prompts.custom');
+export const ATTACHMENTS_DIR = path.join(VYME_DIR, 'attachments');
+
+for (const dir of [VYME_DIR, SESSIONS_DIR, LOGS_DIR, TOOL_OUTPUT_DIR, MEMORY_DIR, SKILLS_DIR, CUSTOM_PROMPTS_DIR, ATTACHMENTS_DIR]) {
+  fs.mkdirSync(dir, { recursive: true });
+}
+
+export const DEFAULT_SETTINGS: VymeConfig['settings'] = {
+  theme: 'dark',
+  themePreset: 'charcoal',
+  enterToSend: true,
+  showReasoning: true,
+  compactionThreshold: 80,
+  maxNetworkRetries: 3,
+  firstByteTimeoutSec: 300,
+  streamIdleTimeoutSec: 0,
+  todoDisplayPosition: 'above_input',
+  language: 'en',
+  terminalTheme: 'Termius Dark',
+  contextWindowOverride: 0,
+};
+
+export function defaultConfig(): VymeConfig {
+  return {
+    providers: [],
+    defaultProviderId: '',
+    defaultModel: '',
+    helperModels: {},
+    settings: { ...DEFAULT_SETTINGS },
+    permissions: { allow: [], deny: [] },
+    customPrompts: {},
+  };
+}
+
+export function effectiveKeys(p: ProviderConfig): string[] {
+  const keys: string[] = [];
+  if (p.multiKeyEnabled && p.apiKeys?.length) {
+    for (const k of p.apiKeys) if (k.value) keys.push(k.value);
+  }
+  if (keys.length === 0 && p.apiKey) keys.push(p.apiKey);
+  return keys;
+}
+
+function sanitizeHeaders(h: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (h && typeof h === 'object') {
+    for (const [k, v] of Object.entries(h as Record<string, unknown>)) {
+      const key = String(k).trim();
+      if (key) out[key] = String(v ?? '').trim();
+    }
+  }
+  return out;
+}
+
+export function normalizeProvider(p: Partial<ProviderConfig>): ProviderConfig {
+  const type = p.type === 'ANTHROPIC' || p.type === 'GEMINI' ? p.type : 'OPENAI';
+  const models = Array.from(new Set((p.models || []).map((m) => String(m).trim()).filter(Boolean)));
+  const defaultModel = String(p.defaultModel || '').trim() || models[0] || '';
+  return {
+    id: String(p.id || crypto.randomUUID()),
+    name: String(p.name || 'Custom Vendor').trim(),
+    type,
+    baseUrl: String(p.baseUrl || '').trim(),
+    apiKey: String(p.apiKey || '').replace(/\s+/g, ''),
+    multiKeyEnabled: Boolean(p.multiKeyEnabled),
+    apiKeys: Array.isArray(p.apiKeys) ? p.apiKeys.filter((k) => k && k.value) : [],
+    keyRotationStrategy: p.keyRotationStrategy === 'ROUND_ROBIN' ? 'ROUND_ROBIN' : 'SEQUENTIAL',
+    keyCooldownMinutes: Number.isFinite(Number(p.keyCooldownMinutes)) ? Number(p.keyCooldownMinutes) : 5,
+    models,
+    defaultModel,
+    selectedModel: String(p.selectedModel || '').trim() || defaultModel,
+    isEnabled: p.isEnabled !== false,
+    useFullUrl: Boolean(p.useFullUrl),
+    useResponseApi: Boolean(p.useResponseApi),
+    anthropicCacheBreakpoints: p.anthropicCacheBreakpoints !== false,
+    openaiChatCacheKey: Boolean(p.openaiChatCacheKey),
+    customHeaders: sanitizeHeaders(p.customHeaders),
+    createdAt: p.createdAt || Date.now(),
+    updatedAt: p.updatedAt || Date.now(),
+  };
+}
+
+function normalizeConfig(raw: Partial<VymeConfig> | null | undefined): VymeConfig {
+  const base = defaultConfig();
+  if (!raw || typeof raw !== 'object') return base;
+  const providers = Array.isArray(raw.providers) ? raw.providers.map((p) => normalizeProvider(p)) : [];
+  return {
+    providers,
+    defaultProviderId: String(raw.defaultProviderId || ''),
+    defaultModel: String(raw.defaultModel || ''),
+    helperModels: raw.helperModels && typeof raw.helperModels === 'object' ? raw.helperModels : {},
+    settings: { ...base.settings, ...(raw.settings || {}) },
+    permissions: {
+      allow: Array.isArray(raw.permissions?.allow) ? raw.permissions!.allow.map(String) : [],
+      deny: Array.isArray(raw.permissions?.deny) ? raw.permissions!.deny.map(String) : [],
+    },
+    customPrompts: raw.customPrompts && typeof raw.customPrompts === 'object' ? raw.customPrompts : {},
+  };
+}
+
+let cached: VymeConfig | null = null;
+
+export function loadConfig(): VymeConfig {
+  if (cached) return cached;
+  try {
+    if (fs.existsSync(CONFIG_FILE)) {
+      const text = fs.readFileSync(CONFIG_FILE, 'utf8');
+      cached = normalizeConfig(JSON.parse(text));
+    } else {
+      cached = defaultConfig();
+      saveConfig(cached);
+    }
+  } catch {
+    cached = defaultConfig();
+  }
+  return cached;
+}
+
+export function saveConfig(next: VymeConfig): VymeConfig {
+  const normalized = normalizeConfig(next);
+  cached = normalized;
+  const tmp = `${CONFIG_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), 'utf8');
+  fs.renameSync(tmp, CONFIG_FILE);
+  return normalized;
+}
+
+export function updateConfig(mutator: (config: VymeConfig) => void): VymeConfig {
+  const config = structuredClone(loadConfig());
+  mutator(config);
+  return saveConfig(config);
+}
+
+export function providerDisplayModel(p: ProviderConfig): string {
+  return p.selectedModel || p.defaultModel || p.models[0] || '';
+}
+
+/** Resolve the effective provider/model for a session. */
+export function resolveProvider(
+  config: VymeConfig,
+  session?: { providerId?: string | null; model?: string | null } | null,
+): { provider: ProviderConfig; model: string } | null {
+  if (session?.providerId) {
+    const p = config.providers.find((x) => x.id === session.providerId);
+    if (p && p.isEnabled && effectiveKeys(p).length > 0) {
+      const bound = session.model && p.models.includes(session.model) ? session.model : providerDisplayModel(p);
+      return { provider: p, model: bound };
+    }
+  }
+  if (config.defaultProviderId && config.defaultModel) {
+    const p = config.providers.find((x) => x.id === config.defaultProviderId);
+    if (p && p.isEnabled && effectiveKeys(p).length > 0 && p.models.includes(config.defaultModel)) {
+      return { provider: p, model: config.defaultModel };
+    }
+  }
+  const enabled = config.providers.find((p) => p.isEnabled && effectiveKeys(p).length > 0 && providerDisplayModel(p));
+  if (enabled) return { provider: enabled, model: providerDisplayModel(enabled) };
+  return null;
+}
+
+/** Resolve a provider/model by explicit ref (helper models), falling back to the session provider. */
+export function resolveRef(
+  config: VymeConfig,
+  ref?: { providerId?: string; model?: string } | null,
+): { provider: ProviderConfig; model: string } | null {
+  if (!ref?.providerId || !ref.model) return null;
+  const p = config.providers.find((x) => x.id === ref.providerId);
+  if (!p || !p.isEnabled || effectiveKeys(p).length === 0) return null;
+  return { provider: p, model: ref.model };
+}
+
+export function joinUrl(baseUrl: string, apiPath: string): string {
+  const base = baseUrl.trim().replace(/\/+$/, '');
+  const clean = apiPath.trim().replace(/^\/+/, '');
+  if (!base) return clean;
+  const segments = base.split('/');
+  const lastSegment = segments[segments.length - 1] || '';
+  if (lastSegment && clean.toLowerCase().startsWith(`${lastSegment.toLowerCase()}/`)) {
+    return `${base}/${clean.substring(lastSegment.length + 1)}`;
+  }
+  if (/^v\d+.*$/i.test(lastSegment)) {
+    const first = clean.split('/')[0];
+    if (/^v\d+.*$/i.test(first)) {
+      const rest = clean.substring(first.length + 1);
+      return rest ? `${base}/${rest}` : base;
+    }
+  }
+  return `${base}/${clean}`;
+}
+
+export function appPathLabel(absPath: string): string {
+  const target = path.resolve(absPath);
+  const rel = path.relative(WORKSPACE, target);
+  if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
+    const joined = rel.split(path.sep).join('/');
+    return joined ? `~/workspace/${joined}` : '~/workspace';
+  }
+  if (target === VYME_DIR || target.startsWith(VYME_DIR + path.sep)) {
+    const joined = path.relative(VYME_DIR, target).split(path.sep).join('/');
+    return joined ? `~/.vyme/${joined}` : '~/.vyme';
+  }
+  return target;
+}
+
+/** Resolve a model-supplied path to an absolute path inside the workspace. */
+export function resolveToolPath(input: string): string {
+  let p = String(input || '').trim();
+  if (!p) p = '.';
+  if (p === '~') p = '';
+  if (p === '~/workspace' || p.startsWith('~/workspace/')) {
+    p = p.slice('~/workspace'.length);
+  } else if (p === '~/.vyme' || p.startsWith('~/.vyme/')) {
+    return path.resolve(VYME_DIR, p.slice('~/.vyme'.length).replace(/^\/+/, ''));
+  } else if (p.startsWith('~/')) {
+    p = p.slice(2);
+  }
+  p = p.replace(/^\/+/, '');
+  const abs = path.resolve(WORKSPACE, p || '.');
+  const rel = path.relative(WORKSPACE, abs);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`Path is outside the workspace: ${input}`);
+  }
+  return abs;
+}
+
+export function isInsideWorkspace(abs: string): boolean {
+  const rel = path.relative(WORKSPACE, path.resolve(abs));
+  return !rel.startsWith('..') && !path.isAbsolute(rel);
+}
