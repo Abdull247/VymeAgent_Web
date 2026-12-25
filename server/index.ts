@@ -13,6 +13,7 @@ import {
   PROJECTS_DIR,
   ROOT_WORKSPACE,
   VYME_DIR,
+  WEB_DIST,
   appPathLabel,
   createWorkspace as createWorkspaceDir,
   deleteWorkspace as deleteWorkspaceDir,
@@ -22,6 +23,7 @@ import {
   listWorkspaces,
   loadConfig,
   normalizeProvider,
+  resolveServer,
   resolveToolPath,
   saveConfig,
   setActiveWorkspace,
@@ -78,8 +80,8 @@ import { closeTerminalSession, createTerminalSession, terminalSessions } from '.
 const execFileAsync = promisify(execFile);
 
 // Production serves the built web app, API and WebSocket on one port.
-// Default to 3000 in production and 8787 in development (Vite proxies to 8787).
-const PORT = Number(process.env.PORT || (process.env.NODE_ENV === 'production' ? 3000 : 8787));
+// The port comes from the CLI flag, the environment, or ~/.vyme/vyme.json (see resolveServer).
+const { port: PORT, host: HOST } = resolveServer();
 const app = express();
 app.use(express.json({ limit: '40mb' }));
 
@@ -929,21 +931,52 @@ wss.on('connection', (ws) => {
 
 // ---------------- static web ----------------
 
-const distDir = path.join(ROOT_WORKSPACE, 'dist');
-if (fs.existsSync(distDir)) {
-  app.use(express.static(distDir));
+if (fs.existsSync(path.join(WEB_DIST, 'index.html'))) {
+  app.use(express.static(WEB_DIST));
   app.get(/^\/(?!api|ws).*/, (_req, res) => {
-    res.sendFile(path.join(distDir, 'index.html'));
+    res.sendFile(path.join(WEB_DIST, 'index.html'));
   });
+} else {
+  console.log('No web build found. Run the dev server (npm run dev) or build the app (npm run build).');
 }
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Vyme Agent server: http://localhost:${PORT}`);
+server.on('error', (error: NodeJS.ErrnoException) => {
+  if (error.code === 'EADDRINUSE') {
+    console.error(`Port ${PORT} is already in use. Start with another port: vyme --port ${PORT + 1}`);
+  } else {
+    console.error(`Server error: ${error.message}`);
+  }
+  process.exit(1);
+});
+
+server.listen(PORT, HOST, () => {
+  const shownHost = HOST === '0.0.0.0' || HOST === '::' ? 'localhost' : HOST;
+  console.log(`Vyme Agent: http://${shownHost}:${PORT}`);
+  if (HOST === '0.0.0.0' || HOST === '::') console.log(`Listening on all interfaces (${HOST}). There is no login, so use this on trusted networks only.`);
   console.log(`Workspace: ${getWorkspace()}${getWorkspaceName() === 'default' ? '' : ` (${getWorkspaceName()})`}`);
-  console.log(`Projects: ${PROJECTS_DIR}`);
   console.log(`Config: ${path.join(VYME_DIR, 'vyme.json')}`);
   // Connect enabled MCP servers for the active workspace in the background.
   void reloadMcp();
 });
+
+let shuttingDown = false;
+function shutdown(signal: string): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\nStopping Vyme Agent (${signal})...`);
+  try {
+    abortAllRuns();
+    for (const id of Array.from(terminalSessions.keys())) closeTerminalSession(id);
+  } catch {
+    /* ignore */
+  }
+  wss.close();
+  server.close(() => process.exit(0));
+  // Do not wait forever for open sockets.
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+
+process.on('SIGINT', () => shutdown('Ctrl+C'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 export { updateConfig };

@@ -2,12 +2,42 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { ProviderConfig, VymeConfig, WorkspaceInfo } from '../shared/types.js';
+import type { ProviderConfig, ServerSettings, VymeConfig, WorkspaceInfo } from '../shared/types.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export const SERVER_ROOT = path.resolve(__dirname, '..');
-export const ASSETS_DIR = path.join(SERVER_ROOT, 'server', 'assets');
+/**
+ * Folder that holds the app code (the package root). It is found by walking up from this file
+ * until a package.json appears, so it works from the sources (server/) and from the bundled
+ * build (dist/server/).
+ */
+function findAppRoot(start: string): string {
+  let dir = start;
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (fs.existsSync(path.join(dir, 'package.json'))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return path.resolve(start, '..');
+}
+
+export const APP_ROOT = findAppRoot(__dirname);
+
+/** Bundled assets live in dist/assets, the sources keep them in server/assets. */
+export const ASSETS_DIR = (() => {
+  const bundled = path.join(APP_ROOT, 'dist', 'assets');
+  return fs.existsSync(bundled) ? bundled : path.join(APP_ROOT, 'server', 'assets');
+})();
+
+/** Built web app: dist/web in the package, dist in the sources after `npm run build`. */
+export const WEB_DIST = (() => {
+  const packaged = path.join(APP_ROOT, 'dist', 'web');
+  if (fs.existsSync(path.join(packaged, 'index.html'))) return packaged;
+  const local = path.join(APP_ROOT, 'dist');
+  if (fs.existsSync(path.join(local, 'index.html'))) return local;
+  return packaged;
+})();
 
 /** Directory the server was started from. Every workspace stays inside this directory. */
 export const ROOT_WORKSPACE = path.resolve(process.env.VYME_WORKSPACE || process.cwd());
@@ -147,8 +177,39 @@ export const DEFAULT_SETTINGS: VymeConfig['settings'] = {
   contextWindowOverride: 0,
 };
 
+export const DEFAULT_SERVER: ServerSettings = { port: 4319, host: '127.0.0.1', open: true };
+
+function normalizeServer(raw: Partial<ServerSettings> | undefined): ServerSettings {
+  const port = Number(raw?.port);
+  const host = String(raw?.host ?? '').trim();
+  return {
+    port: Number.isFinite(port) && port >= 0 && port <= 65535 ? Math.trunc(port) : DEFAULT_SERVER.port,
+    host: host || DEFAULT_SERVER.host,
+    open: raw?.open !== false,
+  };
+}
+
+/**
+ * Port, host and browser flag for this run.
+ * Order: VYME_PORT / VYME_HOST env (set by the CLI flags) > config file > defaults.
+ * Development keeps port 8787, because the Vite dev server proxies to it.
+ */
+export function resolveServer(): ServerSettings {
+  const fromFile = loadConfig().server ?? DEFAULT_SERVER;
+  const envPort = Number(process.env.VYME_PORT);
+  const envHost = String(process.env.VYME_HOST || '').trim();
+  const dev = process.env.NODE_ENV !== 'production';
+  const port = Number.isFinite(envPort) && envPort > 0 ? Math.trunc(envPort) : dev ? 8787 : fromFile.port;
+  return {
+    port,
+    host: envHost || fromFile.host,
+    open: process.env.VYME_OPEN === '0' ? false : fromFile.open,
+  };
+}
+
 export function defaultConfig(): VymeConfig {
   return {
+    server: { ...DEFAULT_SERVER },
     providers: [],
     defaultProviderId: '',
     defaultModel: '',
@@ -213,6 +274,7 @@ function normalizeConfig(raw: Partial<VymeConfig> | null | undefined): VymeConfi
   if (!raw || typeof raw !== 'object') return base;
   const providers = Array.isArray(raw.providers) ? raw.providers.map((p) => normalizeProvider(p)) : [];
   return {
+    server: normalizeServer(raw.server),
     providers,
     defaultProviderId: String(raw.defaultProviderId || ''),
     defaultModel: String(raw.defaultModel || ''),
@@ -249,10 +311,13 @@ export function loadConfig(): VymeConfig {
 }
 
 export function saveConfig(next: VymeConfig): VymeConfig {
-  const normalized = normalizeConfig(next);
+  // The web app saves providers and settings. Keep the server block when it is not sent.
+  const withServer: VymeConfig = next.server ? next : { ...next, server: loadConfig().server ?? { ...DEFAULT_SERVER } };
+  const normalized = normalizeConfig(withServer);
   cached = normalized;
   const tmp = `${CONFIG_FILE}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), 'utf8');
+  // The file holds provider API keys, so keep it readable only by the current user.
+  fs.writeFileSync(tmp, JSON.stringify(normalized, null, 2), { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmp, CONFIG_FILE);
   return normalized;
 }

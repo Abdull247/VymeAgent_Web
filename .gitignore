@@ -12,3 +12,6 @@ test-demo.txt
 
 /projects/
 /.tmp/
+
+# npm pack output
+*.tgz

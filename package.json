@@ -1,16 +1,29 @@
 {
-  "name": "vyme-agent-web",
-  "private": true,
+  "name": "vyme-agent",
   "version": "0.1.0",
   "type": "module",
-  "description": "Vyme Agent — web edition. Local AI coding agent harness.",
+  "description": "Vyme Agent — local AI coding agent with a web UI.",
+  "bin": {
+    "vyme": "bin/vyme.mjs"
+  },
+  "files": [
+    "bin",
+    "dist/server",
+    "dist/web",
+    "dist/assets"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "concurrently -k -n server,web -c cyan,magenta \"tsx watch server/index.ts\" \"vite --host 0.0.0.0 --port 3000\"",
     "dev:server": "tsx watch server/index.ts",
     "dev:web": "vite --host 0.0.0.0 --port 3000",
-    "build": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.json --noEmit && vite build",
-    "start": "NODE_ENV=production tsx server/index.ts",
-    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.json --noEmit"
+    "build": "npm run typecheck && node scripts/build.mjs",
+    "build:web": "vite build --outDir dist/web",
+    "start": "node bin/vyme.mjs serve",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.json --noEmit",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
@@ -39,6 +52,7 @@
     "@types/ws": "^8.5.13",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
+    "esbuild": "^0.24.2",
     "tailwindcss": "^4.1.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",

@@ -50,7 +50,17 @@ export interface VymeSettings {
   contextWindowOverride: number;
 }
 
+export interface ServerSettings {
+  /** Port the local server listens on. */
+  port: number;
+  /** Bind address. 127.0.0.1 keeps the server local to this machine. */
+  host: string;
+  /** Open the browser when the CLI starts the server. */
+  open: boolean;
+}
+
 export interface VymeConfig {
+  server?: ServerSettings;
   providers: ProviderConfig[];
   defaultProviderId: string;
   defaultModel: string;
