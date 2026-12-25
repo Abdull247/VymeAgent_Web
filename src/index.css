@@ -558,6 +558,39 @@ input[type='range'] {
   padding-top: env(safe-area-inset-top, 0px);
 }
 
+/* Floating composer fade: messages scroll smoothly under the input bar */
+.composer-fade {
+  background: linear-gradient(to bottom, transparent 0%, color-mix(in srgb, var(--vyme-bg) 82%, transparent) 45%, var(--vyme-bg) 100%);
+}
+
+/* Settings page / section transitions */
+@keyframes vyme-settings-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.settings-page {
+  animation: vyme-settings-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.settings-item {
+  transition: background-color 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.settings-item:active {
+  transform: scale(0.985);
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-page,
+  .settings-item {
+    animation: none;
+    transition: none;
+  }
+}
+
 /* selection */
 ::selection {
   background: rgba(106, 171, 241, 0.35);

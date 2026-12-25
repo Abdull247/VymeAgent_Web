@@ -8,6 +8,7 @@ import type {
   PermissionRequest,
   PlanApprovalRequest,
   QuestionRequest,
+  RunSnapshot,
   ServerEvent,
   StreamState,
   StoredMessage,
@@ -16,6 +17,8 @@ import type {
   UserMessage,
   VymeConfig,
 } from '../shared/types.js';
+import { findAgentDefinition } from './agents.js';
+import { takeSessionNotifications, wakeSessionIfNotified } from './subagents.js';
 import {
   effectiveKeys,
   loadConfig,
@@ -88,6 +91,91 @@ interface ActiveRun {
 
 const activeRuns = new Map<string, ActiveRun>();
 
+// Live run state kept in memory so a reconnecting browser can resync while runs continue.
+const activeStreams = new Map<string, StreamState>();
+const pendingPermissionRequests = new Map<string, PermissionRequest>();
+const pendingQuestionRequests = new Map<string, QuestionRequest>();
+const pendingPlanRequests = new Map<string, PlanApprovalRequest>();
+const retryStates = new Map<string, { attempt: number; maxRetries: number; error: string }>();
+const compactionStates = new Map<string, { status: 'started' | 'done' | 'failed'; message?: string }>();
+const contextUsageStates = new Map<string, { tokens: number; budget: number; estimated: boolean }>();
+const toolCapStates = new Map<string, { used: number; cap: number }>();
+
+/** Snapshot of every active run and pending interaction for WebSocket resync. */
+export function getRunSnapshot(): RunSnapshot {
+  return {
+    running: Array.from(activeRuns.keys()),
+    streams: Array.from(activeStreams.values()),
+    permissions: Array.from(pendingPermissionRequests.values()),
+    questions: Array.from(pendingQuestionRequests.values()),
+    plans: Array.from(pendingPlanRequests.values()),
+    retries: Object.fromEntries(retryStates),
+    compactions: Object.fromEntries(compactionStates),
+    contextUsage: Object.fromEntries(contextUsageStates),
+    toolCapWarnings: Object.fromEntries(toolCapStates),
+  };
+}
+
+function trackEvent(event: ServerEvent): void {
+  switch (event.type) {
+    case 'assistant_stream':
+      activeStreams.set(event.state.sessionId, event.state);
+      break;
+    case 'message_added': {
+      if (event.message.role === 'assistant') {
+        const stream = activeStreams.get(event.sessionId);
+        if (stream && stream.messageId === event.message.id) activeStreams.delete(event.sessionId);
+      }
+      break;
+    }
+    case 'agent_start':
+      retryStates.delete(event.sessionId);
+      compactionStates.delete(event.sessionId);
+      toolCapStates.set(event.sessionId, { used: 0, cap: CHAT_TOOL_CAP });
+      break;
+    case 'agent_done':
+      activeStreams.delete(event.sessionId);
+      retryStates.delete(event.sessionId);
+      if (compactionStates.get(event.sessionId)?.status === 'started') compactionStates.delete(event.sessionId);
+      for (const [id, req] of pendingPermissionRequests) if (req.sessionId === event.sessionId) pendingPermissionRequests.delete(id);
+      for (const [id, req] of pendingQuestionRequests) if (req.sessionId === event.sessionId) pendingQuestionRequests.delete(id);
+      for (const [id, req] of pendingPlanRequests) if (req.sessionId === event.sessionId) pendingPlanRequests.delete(id);
+      break;
+    case 'permission_request':
+      pendingPermissionRequests.set(event.request.requestId, event.request);
+      break;
+    case 'permission_resolved':
+      pendingPermissionRequests.delete(event.requestId);
+      break;
+    case 'question_request':
+      pendingQuestionRequests.set(event.request.requestId, event.request);
+      break;
+    case 'question_resolved':
+      pendingQuestionRequests.delete(event.requestId);
+      break;
+    case 'plan_approval':
+      pendingPlanRequests.set(event.request.requestId, event.request);
+      break;
+    case 'plan_resolved':
+      pendingPlanRequests.delete(event.requestId);
+      break;
+    case 'retry':
+      retryStates.set(event.sessionId, { attempt: event.attempt, maxRetries: event.maxRetries, error: event.error });
+      break;
+    case 'compaction':
+      compactionStates.set(event.sessionId, { status: event.status, message: event.message });
+      break;
+    case 'context_usage':
+      contextUsageStates.set(event.sessionId, { tokens: event.tokens, budget: event.budget, estimated: event.estimated });
+      break;
+    case 'tool_cap_warning':
+      toolCapStates.set(event.sessionId, { used: event.used, cap: event.cap });
+      break;
+    default:
+      break;
+  }
+}
+
 /** Stop every running agent turn (used when the active workspace changes). */
 export function abortAllRuns(): void {
   for (const sessionId of Array.from(activeRuns.keys())) abortRun(sessionId);
@@ -107,6 +195,7 @@ export function abortRun(sessionId: string): boolean {
 }
 
 function emit(event: ServerEvent): void {
+  trackEvent(event);
   broadcast(event);
 }
 
@@ -533,7 +622,10 @@ async function executeToolBatch(
       continue;
     }
     let needsAsk = tool.permission === 'ask' && !isAlwaysAllowed(config, call.name, args);
-    if (call.name === 'sendFile' || call.name === 'websearch' || call.name === 'webfetch') needsAsk = false;
+    if (call.name === 'sendFile' || call.name === 'websearch' || call.name === 'webfetch' || call.name === 'viewImage' || call.name === 'github') needsAsk = false;
+    const callAction = String(args.action ?? '').toLowerCase();
+    if (call.name === 'task' && (callAction === 'read' || callAction === 'list')) needsAsk = false;
+    if (call.name === 'manageMcp' && callAction === 'list') needsAsk = false;
     if (!needsAsk) {
       approvedCalls.push(call);
       continue;
@@ -767,6 +859,7 @@ export async function runTurn(
       error: opts.error,
     });
     activeRuns.delete(sessionId);
+    wakeSessionIfNotified(sessionId);
   };
 
   try {
@@ -885,11 +978,53 @@ export async function runTurn(
         aborted = true;
         break;
       }
+      // Deliver any queued subagent notification messages before the next model step.
+      const notes = takeSessionNotifications(sessionId);
+      if (notes.length) {
+        const freshNotes = getSessionDetail(sessionId);
+        if (freshNotes) {
+          for (const note of notes) {
+            const noteMsg: UserMessage = {
+              id: crypto.randomUUID(),
+              role: 'user',
+              content: note,
+              createdAt: Date.now(),
+              mode: freshNotes.session.mode,
+            };
+            appendMessage(sessionId, noteMsg);
+            emit({ type: 'message_added', sessionId, message: noteMsg });
+          }
+        }
+      }
       const fresh = getSessionDetail(sessionId)!;
       const currentMode = fresh.session.mode;
       const appMode = fresh.session.appMode;
-      const systemPromptBase = buildSystemPrompt({ appMode, mode: currentMode });
+      const isSubagent = Boolean(fresh.session.parentId);
+      const subDef = isSubagent && fresh.session.subagentType ? findAgentDefinition(fresh.session.subagentType) : null;
+      const systemPromptBase = buildSystemPrompt({
+        appMode,
+        mode: currentMode,
+        isSubagent,
+        subagentName: subDef?.name || fresh.session.subagentType || fresh.session.title,
+        subagentPrompt: subDef?.prompt,
+      });
       let tools = buildToolDefs();
+      if (isSubagent) {
+        tools = tools.filter((t) => t.name !== 'task');
+        if (subDef) {
+          const matches = (pattern: string, toolName: string) => {
+            const p = pattern.trim().toLowerCase();
+            if (!p) return false;
+            if (p.endsWith('*')) return toolName.toLowerCase().startsWith(p.slice(0, -1));
+            return toolName.toLowerCase() === p;
+          };
+          if (subDef.disallowedTools.length) tools = tools.filter((t) => !subDef.disallowedTools.some((p) => matches(p, t.name)));
+          if (subDef.allowedTools.length) tools = tools.filter((t) => subDef.allowedTools.some((p) => matches(p, t.name)));
+          tools = tools.filter((t) => t.name !== 'task');
+        }
+      } else {
+        tools = tools.filter((t) => t.name !== 'messageParent');
+      }
       const chatCapReached = appMode === 'CHAT' && chatToolCalls >= CHAT_TOOL_CAP;
       if (chatCapReached) tools = [];
       const systemPrompt = chatCapReached ? systemPromptBase + CHAT_TOOL_CAP_NOTICE : systemPromptBase;
@@ -1132,14 +1267,17 @@ export async function runTurn(
 }
 
 export function resolvePermissionChoice(sessionId: string, requestId: string, choice: 'once' | 'always' | 'reject'): void {
+  pendingPermissionRequests.delete(requestId);
   resolvePermission(requestId, choice);
 }
 
 export function resolveQuestionAnswers(sessionId: string, requestId: string, answers: Record<string, string>): void {
+  pendingQuestionRequests.delete(requestId);
   resolveQuestion(requestId, answers);
 }
 
 export function resolvePlanApproval(sessionId: string, requestId: string, approved: boolean): void {
+  pendingPlanRequests.delete(requestId);
   resolvePlan(requestId, approved);
 }
 

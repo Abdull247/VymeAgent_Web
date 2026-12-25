@@ -6,16 +6,22 @@ import {
   Check,
   ChevronDown,
   Copy,
+  Eye,
   FileText,
   FolderTree,
+  Github,
   Globe,
+  Image as ImageIcon,
   ListChecks,
   Map as MapIcon,
   MessageCircleQuestion,
   Paperclip,
   PencilLine,
+  Plug,
   Search,
+  Send,
   Terminal,
+  Users,
   Wrench,
 } from 'lucide-react';
 import type { Attachment, DiffHunk, ToolMessage } from '@shared/types';
@@ -109,7 +115,9 @@ export function extractFilePath(message: ToolMessage): string | null {
 
 function toolIcon(name: string): ReactNode {
   const p = { size: 16, strokeWidth: 1.8 };
-  switch (name.toLowerCase()) {
+  const lower = name.toLowerCase();
+  if (lower.startsWith('mcp__')) return <Plug {...p} />;
+  switch (lower) {
     case 'writefile':
     case 'editfile':
       return <PencilLine {...p} />;
@@ -137,13 +145,28 @@ function toolIcon(name: string): ReactNode {
       return <MessageCircleQuestion {...p} />;
     case 'planmode':
       return <MapIcon {...p} />;
+    case 'viewimage':
+      return <Eye {...p} />;
+    case 'generateimage':
+      return <ImageIcon {...p} />;
+    case 'task':
+      return <Users {...p} />;
+    case 'messageparent':
+      return <Send {...p} />;
+    case 'github':
+    case 'githubwrite':
+      return <Github {...p} />;
+    case 'managemcp':
+      return <Plug {...p} />;
     default:
       return <Wrench {...p} />;
   }
 }
 
 export function toolRunningLabel(name: string | null | undefined): string {
-  switch ((name || '').toLowerCase()) {
+  const lower = (name || '').toLowerCase();
+  if (lower.startsWith('mcp__')) return 'Calling MCP tool';
+  switch (lower) {
     case 'writefile':
     case 'editfile':
       return 'Editing file';
@@ -162,6 +185,18 @@ export function toolRunningLabel(name: string | null | undefined): string {
       return 'Searching the web';
     case 'todo':
       return 'Updating tasks';
+    case 'generateimage':
+      return 'Generating image';
+    case 'viewimage':
+      return 'Viewing image';
+    case 'task':
+      return 'Running subagent';
+    case 'github':
+      return 'Reading GitHub';
+    case 'githubwrite':
+      return 'Updating GitHub';
+    case 'managemcp':
+      return 'Managing MCP';
     default:
       return 'Thinking';
   }
@@ -262,19 +297,42 @@ function argHint(args: Record<string, unknown>): string | null {
 }
 
 function AttachmentChips({ attachments }: { attachments: Attachment[] }) {
+  const [openUrl, setOpenUrl] = useState<string | null>(null);
+  const images = attachments.filter((a) => a.isImage && a.dataUrl);
+  const files = attachments.filter((a) => !(a.isImage && a.dataUrl));
   return (
-    <div className="mt-2 flex flex-wrap gap-2 px-4">
-      {attachments.map((a) => (
-        <div key={a.id} className="flex items-center gap-2 rounded-xl border border-[var(--vyme-border)] bg-white/[0.04] px-2.5 py-1.5 text-[12px]">
-          {a.isImage && a.dataUrl ? (
-            <img src={a.dataUrl} alt={a.name} className="h-8 w-8 rounded object-cover" />
-          ) : (
-            <Paperclip size={14} className="text-[var(--vyme-muted)]" />
-          )}
-          <span className="max-w-[200px] truncate text-[var(--vyme-text-2)]">{a.name}</span>
+    <>
+      {images.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2 px-4">
+          {images.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => setOpenUrl(a.dataUrl || null)}
+              className="overflow-hidden rounded-xl border border-[var(--vyme-border)] bg-white/[0.04]"
+            >
+              <img src={a.dataUrl} alt={a.name} className="h-36 w-36 object-cover" />
+              <span className="block max-w-[144px] truncate px-2 py-1 text-left font-interface text-[11px] text-[var(--vyme-muted)]">{a.name}</span>
+            </button>
+          ))}
         </div>
-      ))}
-    </div>
+      )}
+      {files.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-2 px-4">
+          {files.map((a) => (
+            <div key={a.id} className="flex items-center gap-2 rounded-xl border border-[var(--vyme-border)] bg-white/[0.04] px-2.5 py-1.5 text-[12px]">
+              <Paperclip size={14} className="text-[var(--vyme-muted)]" />
+              <span className="max-w-[200px] truncate text-[var(--vyme-text-2)]">{a.name}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {openUrl && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/85 p-6" onClick={() => setOpenUrl(null)}>
+          <img src={openUrl} alt="Attachment" className="max-h-full max-w-full rounded-xl object-contain" />
+        </div>
+      )}
+    </>
   );
 }
 

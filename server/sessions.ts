@@ -48,6 +48,56 @@ export function createSession(appMode: AppMode = 'CODE'): ChatSession {
   return session;
 }
 
+export function createSubSession(opts: {
+  parentId: string;
+  title: string;
+  subagentType: string;
+  providerId?: string | null;
+  model?: string | null;
+  appMode?: AppMode;
+  workspace?: string;
+}): ChatSession {
+  const now = Date.now();
+  const session: ChatSession = {
+    id: crypto.randomUUID(),
+    title: opts.title || 'Subagent task',
+    createdAt: now,
+    updatedAt: now,
+    appMode: opts.appMode || 'CODE',
+    workspace: opts.workspace || getWorkspaceName(),
+    mode: 'BUILD',
+    modeBeforePlan: null,
+    reasoningEffort: 'medium',
+    providerId: opts.providerId || null,
+    model: opts.model || null,
+    todos: [],
+    totalInputTokens: 0,
+    totalOutputTokens: 0,
+    lastInputTokens: 0,
+    isPinned: false,
+    compaction: null,
+    parentId: opts.parentId,
+    subagentType: opts.subagentType,
+  };
+  const detail: SessionDetail = { session, messages: [] };
+  cache.set(session.id, detail);
+  persistSession(session.id);
+  return session;
+}
+
+/** Child sessions spawned by the task tool, oldest first. */
+export function listChildSessions(parentId: string): ChatSession[] {
+  const files = fs.readdirSync(SESSIONS_DIR).filter((f) => f.endsWith('.json'));
+  const children: ChatSession[] = [];
+  for (const f of files) {
+    const id = f.replace(/\.json$/, '');
+    const detail = getSessionDetail(id);
+    if (detail && detail.session.parentId === parentId) children.push(detail.session);
+  }
+  children.sort((a, b) => a.createdAt - b.createdAt);
+  return children;
+}
+
 export function persistSession(id: string): void {
   const detail = cache.get(id);
   if (!detail) return;
@@ -145,6 +195,7 @@ export function listSessions(workspaceName: string | null = getWorkspaceName()):
     const id = f.replace(/\.json$/, '');
     const detail = getSessionDetail(id);
     if (!detail) continue;
+    if (detail.session.parentId) continue;
     const sessionWorkspace = detail.session.workspace || 'default';
     if (workspaceName && sessionWorkspace !== workspaceName) continue;
     sessions.push(detail.session);

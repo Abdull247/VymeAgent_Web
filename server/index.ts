@@ -41,6 +41,7 @@ import {
   abortAllRuns,
   abortRun,
   compactSession,
+  getRunSnapshot,
   isRunning,
   resolvePermissionChoice,
   resolvePlanApproval,
@@ -52,6 +53,24 @@ import { broadcast, onServerEvent } from './hub.js';
 import { fetchOpenAIModels } from './providers/index.js';
 import { catalogWithAvailability } from './tools.js';
 import { deleteCustomPrompt, listPromptFragments, resolvePrompt, writeCustomPrompt } from './prompts.js';
+import {
+  deleteSkill,
+  listSkillsWithDisabled,
+  parseSkillText,
+  saveSkill,
+  setSkillDisabled,
+} from './skills.js';
+import {
+  deleteAgentDefinition,
+  listAgentDefinitionsWithDisabled,
+  saveAgentDefinition,
+} from './agents.js';
+import {
+  getMcpState,
+  reloadMcp,
+  removeMcpServer,
+  saveMcpServer,
+} from './mcp.js';
 import { closeTerminalSession, createTerminalSession, terminalSessions } from './terminal.js';
 
 const execFileAsync = promisify(execFile);
@@ -99,6 +118,7 @@ function workspaceState() {
 
 function notifyWorkspaceChanged(): void {
   broadcast({ type: 'workspace_changed', ...workspaceState() });
+  void reloadMcp();
 }
 
 function stopWorkspaceActivity(): void {
@@ -262,6 +282,186 @@ app.get('/api/usage', (_req, res) => {
 
 app.get('/api/tools', (_req, res) => {
   res.json(catalogWithAvailability());
+});
+
+// ---------------- skills ----------------
+
+app.get('/api/skills', (_req, res) => {
+  res.json({ skills: listSkillsWithDisabled() });
+});
+
+app.post('/api/skills', (req, res) => {
+  try {
+    const body = req.body as { name?: string; description?: string; instructions?: string; scope?: string; originalName?: string | null; requiredTools?: string[] };
+    const scope = body.scope === 'project' ? 'project' : 'global';
+    const entry = saveSkill(
+      {
+        name: String(body.name || ''),
+        description: String(body.description || ''),
+        instructions: String(body.instructions || ''),
+        requiredTools: Array.isArray(body.requiredTools) ? body.requiredTools.map(String) : [],
+      },
+      scope,
+      body.originalName || null,
+    );
+    res.json(entry);
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.post('/api/skills/import', (req, res) => {
+  try {
+    const body = req.body as { text?: string; fallbackName?: string; scope?: string };
+    const scope = body.scope === 'project' ? 'project' : 'global';
+    const text = String(body.text || '');
+    if (!text.trim()) return res.status(400).json({ error: 'Skill file is empty.' });
+    const parsed = parseSkillText(text, String(body.fallbackName || 'imported-skill').replace(/^.*\//, '').replace(/\.md$/i, ''));
+    const entry = saveSkill({ name: parsed.name, description: parsed.description, instructions: parsed.instructions, requiredTools: parsed.requiredTools }, scope, null);
+    res.json(entry);
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.post('/api/skills/disabled', (req, res) => {
+  try {
+    const body = req.body as { name?: string; scope?: string; disabled?: boolean };
+    if (!body.name) return res.status(400).json({ error: 'name is required' });
+    setSkillDisabled(String(body.name), body.scope === 'project' ? 'project' : 'global', Boolean(body.disabled));
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.delete('/api/skills/:scope/:name', (req, res) => {
+  const scope = req.params.scope === 'project' ? 'project' : 'global';
+  res.json({ ok: deleteSkill(decodeURIComponent(req.params.name), scope) });
+});
+
+// ---------------- subagent definitions ----------------
+
+app.get('/api/agents', (_req, res) => {
+  res.json({ agents: listAgentDefinitionsWithDisabled() });
+});
+
+app.post('/api/agents', (req, res) => {
+  try {
+    const body = req.body as {
+      name?: string;
+      description?: string;
+      model?: string;
+      provider?: string;
+      allowedTools?: string[];
+      disallowedTools?: string[];
+      prompt?: string;
+      disabled?: boolean;
+      scope?: string;
+      originalName?: string | null;
+    };
+    const scope = body.scope === 'project' ? 'project' : 'global';
+    const entry = saveAgentDefinition(
+      {
+        name: String(body.name || ''),
+        description: String(body.description || ''),
+        model: body.model ? String(body.model) : undefined,
+        provider: body.provider ? String(body.provider) : undefined,
+        allowedTools: Array.isArray(body.allowedTools) ? body.allowedTools.map(String) : [],
+        disallowedTools: Array.isArray(body.disallowedTools) ? body.disallowedTools.map(String) : [],
+        prompt: String(body.prompt || ''),
+        disabled: Boolean(body.disabled),
+      },
+      scope,
+      body.originalName || null,
+    );
+    res.json(entry);
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.delete('/api/agents/:scope/:name', (req, res) => {
+  const scope = req.params.scope === 'project' ? 'project' : 'global';
+  res.json({ ok: deleteAgentDefinition(decodeURIComponent(req.params.name), scope) });
+});
+
+// ---------------- MCP ----------------
+
+app.get('/api/mcp', (_req, res) => {
+  res.json(getMcpState());
+});
+
+app.put('/api/mcp/servers', async (req, res) => {
+  try {
+    const body = req.body as { name?: string; scope?: string; config?: Record<string, unknown> };
+    const scope = body.scope === 'project' ? 'project' : 'global';
+    const cfg = (body.config || {}) as Record<string, unknown>;
+    const headers: Record<string, string> = {};
+    if (cfg.headers && typeof cfg.headers === 'object') {
+      for (const [k, v] of Object.entries(cfg.headers as Record<string, unknown>)) if (k) headers[k] = String(v);
+    }
+    const env: Record<string, string> = {};
+    if (cfg.env && typeof cfg.env === 'object') {
+      for (const [k, v] of Object.entries(cfg.env as Record<string, unknown>)) if (k) env[k] = String(v);
+    }
+    saveMcpServer(String(body.name || ''), scope, {
+      url: cfg.url ? String(cfg.url) : undefined,
+      headers: Object.keys(headers).length ? headers : undefined,
+      command: cfg.command ? String(cfg.command) : undefined,
+      args: Array.isArray(cfg.args) ? cfg.args.map(String) : undefined,
+      env: Object.keys(env).length ? env : undefined,
+      enabled: cfg.enabled !== false,
+      disabledTools: Array.isArray(cfg.disabledTools) ? cfg.disabledTools.map(String) : undefined,
+    });
+    await reloadMcp();
+    res.json(getMcpState());
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.delete('/api/mcp/servers/:name', async (req, res) => {
+  const scope = req.query.scope === 'project' ? 'project' : 'global';
+  const removed = removeMcpServer(decodeURIComponent(req.params.name), scope);
+  await reloadMcp();
+  res.json({ ok: removed, ...getMcpState() });
+});
+
+app.post('/api/mcp/reload', async (_req, res) => {
+  await reloadMcp();
+  res.json(getMcpState());
+});
+
+// ---------------- GitHub ----------------
+
+app.post('/api/github/test', async (req, res) => {
+  try {
+    const body = req.body as { token?: string; repo?: string };
+    const token = String(body.token || loadConfig().github?.token || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+    if (!token) return res.status(400).json({ ok: false, error: 'Add a GitHub token first.' });
+    const userRes = await fetch('https://api.github.com/user', {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'vyme-agent-web' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!userRes.ok) return res.status(400).json({ ok: false, error: `GitHub rejected the token (HTTP ${userRes.status}).` });
+    const user = (await userRes.json()) as { login?: string };
+    let repoInfo = '';
+    const repo = String(body.repo || loadConfig().github?.defaultRepo || '').trim();
+    if (repo) {
+      const slug = repo.replace(/^https?:\/\/github\.com\//i, '').replace(/^git@github\.com:/i, '').replace(/\.git$/i, '').replace(/^\/+|\/+$/g, '');
+      if (/^[^/]+\/[^/]+$/.test(slug)) {
+        const repoRes = await fetch(`https://api.github.com/repos/${slug}`, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'vyme-agent-web' },
+          signal: AbortSignal.timeout(15000),
+        });
+        repoInfo = repoRes.ok ? ` Repository ${slug} is accessible.` : ` Repository ${slug} returned HTTP ${repoRes.status}.`;
+      }
+    }
+    res.json({ ok: true, login: user.login || '', message: `Connected as ${user.login || 'GitHub user'}.${repoInfo}` });
+  } catch (e) {
+    res.status(502).json({ ok: false, error: (e as Error).message });
+  }
 });
 
 app.get('/api/prompts', (_req, res) => {
@@ -604,6 +804,9 @@ app.post('/api/git/checkout', async (req, res) => {
 
 wss.on('connection', (ws) => {
   sendTo(ws, { type: 'hello', workspace: getWorkspace(), workspaceName: getWorkspaceName(), configDir: VYME_DIR });
+  // Every new or reconnected client gets the live run state so it can resume watching turns
+  // that kept running on the server while the browser was disconnected.
+  sendTo(ws, { type: 'sync', snapshot: getRunSnapshot() });
   const ownedTerminals = new Set<string>();
 
   ws.on('message', (raw) => {
@@ -615,6 +818,10 @@ wss.on('connection', (ws) => {
     }
     if (!event || typeof event.type !== 'string') return;
     switch (event.type) {
+      case 'sync_request': {
+        sendTo(ws, { type: 'sync', snapshot: getRunSnapshot() });
+        break;
+      }
       case 'chat_send': {
         runTurn(event.sessionId, event.text, event.attachments || []).catch((e) => {
           const message = (e as Error).message || 'Agent run failed';
@@ -696,6 +903,8 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`Workspace: ${getWorkspace()}${getWorkspaceName() === 'default' ? '' : ` (${getWorkspaceName()})`}`);
   console.log(`Projects: ${PROJECTS_DIR}`);
   console.log(`Config: ${path.join(VYME_DIR, 'vyme.json')}`);
+  // Connect enabled MCP servers for the active workspace in the background.
+  void reloadMcp();
 });
 
 export { updateConfig };

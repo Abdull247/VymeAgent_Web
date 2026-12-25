@@ -20,10 +20,27 @@ import {
   TOOL_OUTPUT_DIR,
   VYME_DIR,
   appPathLabel,
+  effectiveKeys,
   getWorkspace,
+  joinUrl,
+  loadConfig,
+  resolveProvider,
+  resolveRef,
   resolveToolPath,
 } from './config.js';
-import { getSkill } from './prompts.js';
+import { loadSkillInstructions, listSkills } from './skills.js';
+import {
+  createSubagent,
+  deleteSubagent,
+  listSubagents,
+  messageParentFromChild,
+  readSubagent,
+  sendToSubagent,
+  stopSubagent,
+} from './subagents.js';
+import { getMcpState, removeMcpServer, reloadMcp, saveMcpServer, setMcpToolRegistrar } from './mcp.js';
+import { getSession } from './sessions.js';
+import { streamLlm, type LlmMessage } from './providers/index.js';
 import { AGENT_TABS, closeTerminalSession, createTerminalSession, nextAgentTabId } from './terminal.js';
 
 export interface ToolResultOut {
@@ -1382,13 +1399,847 @@ const loadSkillTool: ToolDef = {
   async execute(args) {
     const name = str(args.skill_name) || str(args.name);
     if (!name) return err('skill_name is required', 'MISSING_NAME');
-    const skill = getSkill(name);
-    if (!skill) return err(`Skill not found: ${name}. It may not be installed in ~/.vyme/skills.`, 'SKILL_NOT_FOUND');
-    return ok({ name: skill.name, description: skill.description, content: skill.body });
+    const skill = loadSkillInstructions(name);
+    if (!skill) {
+      const available = listSkills()
+        .filter((s) => !s.disabled)
+        .map((s) => s.name)
+        .join(', ');
+      return err(`Skill not found or disabled: ${name}. Available: ${available || '(none)'}`, 'SKILL_NOT_FOUND');
+    }
+    return ok({ name: skill.name, description: skill.description, content: skill.content });
   },
 };
 
-export const ALL_TOOLS: ToolDef[] = [
+// ---------------- media / vision tools ----------------
+
+const VISION_SESSIONS_DIR = path.join(VYME_DIR, 'vision-sessions');
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg']);
+
+function visionProviderFor(sessionId: string): { provider: ProviderConfig; model: string } {
+  const config = loadConfig();
+  const ref = config.helperModels?.vision;
+  const byRef = resolveRef(config, ref);
+  if (byRef) return byRef;
+  const session = getSession(sessionId);
+  const resolved = resolveProvider(config, session);
+  if (!resolved) throw new Error('No AI vendor configured. Add a vendor and API key in Settings → AI Vendors.');
+  return resolved;
+}
+
+function encodeImageAttachment(rawPath: string): Attachment {
+  const abs = resolveToolPath(rawPath);
+  if (!fs.existsSync(abs)) throw new Error(`File not found: ${rawPath}`);
+  if (!fs.statSync(abs).isFile()) throw new Error(`Path is not a file: ${rawPath}`);
+  const mime = mimeFor(abs);
+  if (!IMAGE_EXTS.has(path.extname(abs).toLowerCase()) && !mime.startsWith('image/')) {
+    throw new Error(`Not a supported image file: ${rawPath}`);
+  }
+  const stat = fs.statSync(abs);
+  if (stat.size <= 0) throw new Error(`Image file is empty: ${rawPath}`);
+  if (stat.size > 8 * 1024 * 1024) throw new Error(`Image is too large (>8MB): ${rawPath}`);
+  return {
+    id: crypto.randomUUID(),
+    name: path.basename(abs),
+    path: appPathLabel(abs),
+    mimeType: mime,
+    sizeBytes: stat.size,
+    isImage: true,
+    dataUrl: `data:${mime};base64,${fs.readFileSync(abs).toString('base64')}`,
+  };
+}
+
+interface VisionStoredMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  images?: Attachment[];
+}
+
+const viewImageTool: ToolDef = {
+  name: 'viewImage',
+  description: 'Reads local image files and sends them to a vision model. Pass images (1-5 paths) to start, or id with prompt to continue the same vision session.',
+  permission: 'auto',
+  readOnlySafe: true,
+  parameters: {
+    type: 'object',
+    properties: {
+      images: { type: 'array', description: 'Image paths (1-5), e.g. ~/workspace/screenshot.png', items: { type: 'string' } },
+      id: { type: 'string', description: 'Vision session id returned by a previous call, to ask a follow-up question' },
+      prompt: { type: 'string', description: 'Question or focus. Empty = describe the image(s) in detail.' },
+      detail: { type: 'string', description: 'low / high / original (accepted for compatibility)', enum: ['low', 'high', 'original'] },
+    },
+  },
+  async execute(args, ctx) {
+    try {
+      const rawImages = Array.isArray(args.images) ? args.images.map((v) => str(v).trim()).filter(Boolean) : [];
+      const id = str(args.id).trim();
+      const prompt = str(args.prompt).trim();
+      const detail = str(args.detail).trim().toLowerCase();
+      void detail;
+      if (rawImages.length > 0 && id) return err('Pass either images or id, not both: images starts a new session, id continues an existing one.', 'INVALID_ARGS');
+      if (rawImages.length === 0 && !id) return err('Missing args: pass images (1-5 paths), or id and prompt to continue.', 'MISSING_ARGS');
+      if (rawImages.length > 5) return err(`At most 5 images per call, got ${rawImages.length}.`, 'TOO_MANY_IMAGES');
+
+      const target = visionProviderFor(ctx.sessionId);
+      const apiKey = effectiveKeys(target.provider)[0];
+      if (!apiKey) return err(`"${target.provider.name}" is missing an API key.`, 'NO_API_KEY');
+
+      let sessionId = '';
+      let history: VisionStoredMessage[] = [];
+      if (id) {
+        const file = path.join(VISION_SESSIONS_DIR, `${id.replace(/[^a-zA-Z0-9_-]/g, '')}.json`);
+        if (!fs.existsSync(file)) return err(`Vision session missing or expired: ${id}`, 'SESSION_NOT_FOUND');
+        if (!prompt) return err('Continuing a vision session requires prompt.', 'MISSING_PROMPT');
+        sessionId = id;
+        history = JSON.parse(fs.readFileSync(file, 'utf8')) as VisionStoredMessage[];
+        history.push({ role: 'user', content: prompt });
+      } else {
+        const images = rawImages.map((p) => encodeImageAttachment(p));
+        sessionId = crypto.randomUUID().replace(/-/g, '').slice(0, 8);
+        const count = images.length;
+        const effectivePrompt = prompt || (count === 1
+          ? 'Describe this image in detail, including text, elements, layout, colors and other key information.'
+          : `Analyze and compare these ${count} images: first describe each one, then list similarities and differences.`);
+        history = [{ role: 'user', content: effectivePrompt, images }];
+      }
+
+      const messages: LlmMessage[] = history.map((m) => ({
+        role: m.role,
+        content: m.content,
+        images: m.images,
+      }));
+      const result = await streamLlm({
+        config: target.provider,
+        apiKey,
+        model: target.model,
+        systemPrompt: 'You are a careful vision assistant. Look at the images and answer the request precisely.',
+        messages,
+        tools: [],
+        maxOutputTokens: 4096,
+        timeoutMs: 180000,
+      });
+      const content = result.content.trim() || '(vision model returned no content)';
+      history.push({ role: 'assistant', content });
+      fs.mkdirSync(VISION_SESSIONS_DIR, { recursive: true });
+      fs.writeFileSync(path.join(VISION_SESSIONS_DIR, `${sessionId}.json`), JSON.stringify(history, null, 2), 'utf8');
+      return ok({ vision_id: sessionId, model: target.model, content });
+    } catch (e) {
+      return err((e as Error).message || 'Vision call failed', 'VISION_CALL_FAILED');
+    }
+  },
+};
+
+const generatedImageDir = path.join(VYME_DIR, 'generated-images');
+
+function parseDataUrlParts(dataUrl: string): { mimeType: string; base64: string } | null {
+  const m = /^data:([^;]+);base64,(.*)$/s.exec(dataUrl);
+  if (!m) return null;
+  return { mimeType: m[1], base64: m[2] };
+}
+
+const generateImageTool: ToolDef = {
+  name: 'generateImage',
+  description: 'Generates images from a text prompt and shows them in chat. Uses the image generation model from Settings → Default Models. Optionally saves to the workspace with output_path.',
+  permission: 'ask',
+  parameters: {
+    type: 'object',
+    properties: {
+      prompt: { type: 'string', description: 'Detailed image description (subject, style, composition, palette, mood).' },
+      size: { type: 'string', description: 'Image size, e.g. 1024x1024 (default), 1024x1536, 1536x1024.' },
+      n: { type: 'integer', description: 'Number of images, default 1, max 4. dall-e-3 supports only 1.' },
+      quality: { type: 'string', description: 'Quality: GPT Image models use low / medium / high / auto (default auto); dall-e-3 uses standard / hd.' },
+      background: { type: 'string', description: 'transparent / opaque / auto (GPT Image models only).' },
+      moderation: { type: 'string', description: 'low / auto (GPT Image models only).' },
+      style: { type: 'string', description: 'vivid / natural (dall-e-3 only).' },
+      output_format: { type: 'string', description: 'png / jpeg / webp (default png; GPT Image models only).' },
+      output_path: { type: 'string', description: 'Optional workspace save path, e.g. ~/workspace/assets/image.png. Defaults to ~/.vyme/generated-images/.' },
+    },
+    required: ['prompt'],
+  },
+  buildPermission(args) {
+    const prompt = str(args.prompt);
+    const outputPath = str(args.output_path);
+    const count = Number(args.n) || 1;
+    return {
+      title: 'Confirm generate image',
+      summary: 'AI requests generating an image',
+      details: `Prompt: ${prompt}\nCount: ${count}\nSave to: ${outputPath || `${appPathLabel(generatedImageDir)}/`}`,
+      argsPreview: formatArgsPreview(args),
+      patterns: ['generateImage'],
+      rememberable: true,
+    };
+  },
+  async execute(args, ctx) {
+    try {
+      const prompt = str(args.prompt).trim();
+      if (!prompt) return err('Missing required parameter: prompt', 'MISSING_PROMPT');
+      const size = str(args.size).trim() || '1024x1024';
+      const n = args.n != null ? Number(args.n) : 1;
+      if (!Number.isInteger(n) || n < 1 || n > 4) return err(`n must be between 1 and 4, got ${args.n}`, 'INVALID_PARAMS');
+      const quality = str(args.quality).trim().toLowerCase() || undefined;
+      const background = str(args.background).trim().toLowerCase() || undefined;
+      const moderation = str(args.moderation).trim().toLowerCase() || undefined;
+      const style = str(args.style).trim().toLowerCase() || undefined;
+      const outputFormat = str(args.output_format).trim().toLowerCase() || undefined;
+      const outputPath = str(args.output_path).trim() || undefined;
+
+      const config = loadConfig();
+      const ref = config.helperModels?.image;
+      const target = resolveRef(config, ref);
+      if (!target) {
+        return err('No image generation model configured. Set one in Settings → Default Models → Image generation model (for example an OpenAI vendor with gpt-image-1).', 'NO_IMAGE_MODEL');
+      }
+      const { provider, model } = target;
+      const apiKey = effectiveKeys(provider)[0];
+      if (!apiKey) return err(`"${provider.name}" is missing an API key.`, 'NO_API_KEY');
+
+      const images: { mimeType: string; base64: string }[] = [];
+
+      if (provider.type === 'GEMINI') {
+        const url = provider.useFullUrl
+          ? provider.baseUrl
+          : joinUrl(provider.baseUrl, `v1beta/models/${encodeURIComponent(model)}:generateContent`);
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: prompt }] }],
+            generationConfig: { responseModalities: ['TEXT', 'IMAGE'], ...(n > 1 ? { candidateCount: Math.min(n, 4) } : {}) },
+          }),
+          signal: AbortSignal.timeout(180000),
+        });
+        const text = await res.text();
+        if (!res.ok) return err(`Image generation failed (HTTP ${res.status}): ${text.slice(0, 400)}`, 'IMAGE_GEN_FAILED');
+        let json: any;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          return err('Image generation returned invalid JSON.', 'IMAGE_GEN_FAILED');
+        }
+        const candidates: any[] = Array.isArray(json?.candidates) ? json.candidates : [];
+        for (const cand of candidates) {
+          const parts: any[] = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
+          for (const part of parts) {
+            const inline = part?.inlineData;
+            if (inline?.data) images.push({ mimeType: String(inline.mimeType || 'image/png'), base64: String(inline.data) });
+          }
+        }
+        if (images.length === 0) return err('The Gemini model returned no image. Check that the selected model supports image output.', 'NO_IMAGE_RETURNED');
+      } else {
+        const isGptImage = /^gpt-image/i.test(model);
+        const isDalle3 = /^dall-e-3$/i.test(model);
+        if (isDalle3 && n > 1) return err('dall-e-3 supports only n=1.', 'INVALID_PARAMS');
+        const url = provider.useFullUrl ? provider.baseUrl : joinUrl(provider.baseUrl, 'v1/images/generations');
+        const body: Record<string, unknown> = { model, prompt, n, size };
+        if (isGptImage) {
+          if (quality) body.quality = quality;
+          if (background) body.background = background;
+          if (moderation) body.moderation = moderation;
+          if (outputFormat) body.output_format = outputFormat;
+        } else if (isDalle3) {
+          body.response_format = 'b64_json';
+          if (quality) body.quality = quality;
+          if (style) body.style = style;
+        } else {
+          body.response_format = 'b64_json';
+        }
+        const customHeaders: Record<string, string> = {};
+        for (const [k, v] of Object.entries(provider.customHeaders || {})) {
+          if (k) customHeaders[k] = String(v).replace(/\{\{API_KEY\}\}/g, apiKey);
+        }
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`, ...customHeaders },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(180000),
+        });
+        const text = await res.text();
+        if (!res.ok) return err(`Image generation failed (HTTP ${res.status}): ${text.slice(0, 400)}`, 'IMAGE_GEN_FAILED');
+        let json: any;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          return err('Image generation returned invalid JSON.', 'IMAGE_GEN_FAILED');
+        }
+        const data: any[] = Array.isArray(json?.data) ? json.data : [];
+        for (const item of data) {
+          if (item?.b64_json) {
+            const fmt = outputFormat || 'png';
+            images.push({ mimeType: `image/${fmt === 'jpg' ? 'jpeg' : fmt}`, base64: String(item.b64_json) });
+          } else if (item?.url) {
+            const imgRes = await fetch(String(item.url), { signal: AbortSignal.timeout(60000) });
+            if (!imgRes.ok) continue;
+            const buf = Buffer.from(await imgRes.arrayBuffer());
+            const ct = imgRes.headers.get('content-type') || 'image/png';
+            images.push({ mimeType: ct.split(';')[0], base64: buf.toString('base64') });
+          }
+        }
+        if (images.length === 0) return err('The provider returned no image data.', 'NO_IMAGE_RETURNED');
+      }
+
+      // Save to disk and build chat attachments.
+      const attachments: Attachment[] = [];
+      const saved: { path: string; name: string; mime_type: string; size_bytes: number }[] = [];
+      const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+      let dir = generatedImageDir;
+      let fileBase = `image-${stamp}`;
+      let forcedExt = '';
+      if (outputPath) {
+        const abs = resolveToolPath(outputPath);
+        const ext = path.extname(abs);
+        if (ext) {
+          dir = path.dirname(abs);
+          fileBase = path.basename(abs, ext);
+          forcedExt = ext;
+        } else {
+          dir = abs;
+        }
+      }
+      fs.mkdirSync(dir, { recursive: true });
+      for (let i = 0; i < images.length; i++) {
+        const img = images[i];
+        const ext = forcedExt || (img.mimeType === 'image/jpeg' ? '.jpg' : img.mimeType === 'image/webp' ? '.webp' : img.mimeType === 'image/gif' ? '.gif' : '.png');
+        const name = images.length > 1 ? `${fileBase}-${i + 1}${ext}` : `${fileBase}${ext}`;
+        const abs = path.join(dir, name);
+        const buf = Buffer.from(img.base64, 'base64');
+        fs.writeFileSync(abs, buf);
+        attachments.push({
+          id: crypto.randomUUID(),
+          name,
+          path: appPathLabel(abs),
+          mimeType: img.mimeType,
+          sizeBytes: buf.length,
+          isImage: true,
+          dataUrl: `data:${img.mimeType};base64,${img.base64}`,
+        });
+        saved.push({ path: appPathLabel(abs), name, mime_type: img.mimeType, size_bytes: buf.length });
+      }
+      ctx.onAttachments(attachments);
+      return ok({ model, images: saved, message: `Generated ${saved.length} image(s) with ${model}.` });
+    } catch (e) {
+      return err((e as Error).message || 'Image generation failed', 'IMAGE_GEN_FAILED');
+    }
+  },
+};
+
+// ---------------- GitHub tools ----------------
+
+function githubTokenOf(): string {
+  const cfg = loadConfig();
+  return (cfg.github?.token || process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+}
+
+function parseGithubRemoteUrl(url: string): { owner: string; repo: string } | null {
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  let host = '';
+  let repoPath = '';
+  if (trimmed.includes('://')) {
+    const rest = trimmed.slice(trimmed.indexOf('://') + 3);
+    const slash = rest.indexOf('/');
+    host = slash >= 0 ? rest.slice(0, slash) : rest;
+    repoPath = slash >= 0 ? rest.slice(slash + 1).split('?')[0] : '';
+  } else {
+    const m = /^([^@/]+@)?([^/:]+):(.+)$/.exec(trimmed);
+    if (!m) return null;
+    host = m[2];
+    repoPath = m[3].replace(/^\/+/, '');
+  }
+  const hostname = host.split('@').pop()!.split(':')[0].toLowerCase();
+  if (hostname !== 'github.com' && hostname !== 'www.github.com') return null;
+  const segments = repoPath.split('/').filter(Boolean);
+  if (segments.length < 2) return null;
+  const owner = segments[0];
+  const repo = segments[1].replace(/\.git$/, '');
+  if (!owner || !repo) return null;
+  return { owner, repo };
+}
+
+function resolveGithubRepo(args: Record<string, unknown>): { owner: string; repo: string } {
+  const explicit = str(args.repo).trim();
+  if (explicit) {
+    const fromUrl = parseGithubRemoteUrl(explicit);
+    if (fromUrl) return fromUrl;
+    const parts = explicit.replace(/^\/+|\/+$/g, '').split('/');
+    if (parts.length === 2 && parts[0] && parts[1]) return { owner: parts[0], repo: parts[1].replace(/\.git$/, '') };
+    throw new Error('repo must look like "owner/repo"');
+  }
+  const cfg = loadConfig();
+  const defaultRepo = (cfg.github?.defaultRepo || '').trim();
+  if (defaultRepo) {
+    const parsed = parseGithubRemoteUrl(defaultRepo) || (() => {
+      const parts = defaultRepo.split('/');
+      return parts.length === 2 ? { owner: parts[0], repo: parts[1].replace(/\.git$/, '') } : null;
+    })();
+    if (parsed) return parsed;
+  }
+  let remote = '';
+  try {
+    const r = spawnSync('git', ['config', '--get', 'remote.origin.url'], { cwd: getWorkspace(), encoding: 'utf8', timeout: 5000 });
+    remote = (r.stdout || '').trim();
+  } catch {
+    /* ignore */
+  }
+  const parsed = parseGithubRemoteUrl(remote);
+  if (!parsed) {
+    throw new Error(`The workspace remote is not a GitHub repository${remote ? `: ${remote}` : ' (no remote configured and no default repository set)'}. Pass repo="owner/repo" or set a default repository in Settings → GitHub.`);
+  }
+  return parsed;
+}
+
+async function ghRequest(method: string, apiPath: string, token: string, body?: unknown, accept = 'application/vnd.github+json'): Promise<{ status: number; text: string }> {
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    Accept: accept,
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'vyme-agent-web',
+  };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`https://api.github.com${apiPath}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(30000),
+  });
+  return { status: res.status, text: await res.text() };
+}
+
+function ghErrorMessage(status: number, body: string): { message: string; code: string } {
+  let detail = '';
+  try {
+    const parsed = JSON.parse(body);
+    if (parsed?.message) detail = String(parsed.message);
+  } catch {
+    /* ignore */
+  }
+  const suffix = detail ? `: ${detail}` : '.';
+  if (status === 401) return { message: 'GitHub rejected the token (HTTP 401). Check that the token is valid and has not expired (Settings → GitHub).', code: 'GITHUB_HTTP_401' };
+  if (status === 403) return { message: `GitHub refused the request (HTTP 403). The token may lack permission, or the rate limit was hit${suffix}`, code: 'GITHUB_HTTP_403' };
+  if (status === 404) return { message: 'GitHub resource not found (HTTP 404). Check the repository name and that the token can access it.', code: 'GITHUB_HTTP_404' };
+  if (status === 422) return { message: `GitHub validation failed (HTTP 422)${suffix}`, code: 'GITHUB_HTTP_422' };
+  return { message: `GitHub API error (HTTP ${status})${suffix}`, code: `GITHUB_HTTP_${status}` };
+}
+
+function ghExcerpt(text: unknown, max = 400): string {
+  const s = typeof text === 'string' ? text : '';
+  if (!s) return '';
+  return s.length <= max ? s : `${s.slice(0, max)}…[truncated]`;
+}
+
+function summarizeIssue(o: any): Record<string, unknown> {
+  return {
+    number: o?.number ?? -1,
+    title: o?.title ?? '',
+    state: o?.state ?? '',
+    is_pull_request: Boolean(o?.pull_request),
+    body_excerpt: ghExcerpt(o?.body),
+    user: o?.user?.login ?? '',
+    labels: Array.isArray(o?.labels) ? o.labels.map((l: any) => l?.name).filter(Boolean) : [],
+    comments: o?.comments ?? 0,
+    created_at: o?.created_at ?? '',
+    updated_at: o?.updated_at ?? '',
+    html_url: o?.html_url ?? '',
+  };
+}
+
+function summarizePull(o: any): Record<string, unknown> {
+  return {
+    number: o?.number ?? -1,
+    title: o?.title ?? '',
+    state: o?.state ?? '',
+    draft: Boolean(o?.draft),
+    merged: Boolean(o?.merged),
+    mergeable: o?.mergeable ?? '',
+    body_excerpt: ghExcerpt(o?.body),
+    user: o?.user?.login ?? '',
+    head_ref: o?.head?.ref ?? '',
+    head_sha: o?.head?.sha ?? '',
+    base_ref: o?.base?.ref ?? '',
+    changed_files: o?.changed_files ?? 0,
+    created_at: o?.created_at ?? '',
+    updated_at: o?.updated_at ?? '',
+    html_url: o?.html_url ?? '',
+  };
+}
+
+function summarizeComment(o: any): Record<string, unknown> {
+  return { user: o?.user?.login ?? '', created_at: o?.created_at ?? '', body: o?.body ?? '' };
+}
+
+function summarizeCheckRun(o: any): Record<string, unknown> {
+  return {
+    name: o?.name ?? '',
+    status: o?.status ?? '',
+    conclusion: o?.conclusion ?? '',
+    started_at: o?.started_at ?? '',
+    completed_at: o?.completed_at ?? '',
+    html_url: o?.html_url ?? '',
+  };
+}
+
+const GITHUB_READ_ACTIONS = ['list_issues', 'get_issue', 'list_issue_comments', 'list_pulls', 'get_pull', 'get_pull_diff', 'list_checks'];
+const GITHUB_WRITE_ACTIONS = ['create_issue', 'update_issue', 'comment_issue', 'create_pull', 'review_pull', 'merge_pull'];
+
+const githubTool: ToolDef = {
+  name: 'github',
+  description: 'Read GitHub data for a repository: list/get issues, list issue comments, list/get pull requests, get a pull request unified diff, and list CI check runs for a ref. Default repository is the current workspace remote; override with repo="owner/repo".',
+  permission: 'auto',
+  readOnlySafe: true,
+  parameters: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', description: `Read action: ${GITHUB_READ_ACTIONS.join(' / ')}` },
+      repo: { type: 'string', description: 'Repository as "owner/repo". Optional: defaults to the workspace GitHub remote or the configured default repository.' },
+      number: { type: 'integer', description: 'Issue or pull request number' },
+      ref: { type: 'string', description: 'Branch, tag, commit SHA or PR number for list_checks' },
+      state: { type: 'string', description: 'List filter: open (default) / closed / all' },
+      page: { type: 'integer', description: '1-based page number; 30 items per page' },
+    },
+    required: ['action'],
+  },
+  async execute(args) {
+    const action = str(args.action).toLowerCase();
+    if (!action) return err('Missing required parameter: action', 'MISSING_ACTION');
+    if (!GITHUB_READ_ACTIONS.includes(action)) {
+      return err(`Unknown github action: ${action}. Valid: ${GITHUB_READ_ACTIONS.join(', ')}`, 'UNKNOWN_ACTION');
+    }
+    let repo: { owner: string; repo: string };
+    try {
+      repo = resolveGithubRepo(args);
+    } catch (e) {
+      return err((e as Error).message, 'MISSING_REPO');
+    }
+    const token = githubTokenOf();
+    if (!token) return err('No GitHub token configured. Add a personal access token in Settings → GitHub, or set GITHUB_TOKEN on the server.', 'NO_TOKEN');
+    const { owner, repo: name } = repo;
+    const number = args.number != null ? Number(args.number) : NaN;
+    const page = Math.max(1, Number(args.page) || 1);
+    const state = str(args.state) || 'open';
+    const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+    try {
+      switch (action) {
+        case 'list_issues': {
+          const r = await ghRequest('GET', `${base}/issues?state=${encodeURIComponent(state)}&page=${page}&per_page=30`, token);
+          if (r.status < 200 || r.status >= 300) return err(ghErrorMessage(r.status, r.text).message, ghErrorMessage(r.status, r.text).code);
+          const arr = JSON.parse(r.text);
+          return ok(Array.isArray(arr) ? arr.map(summarizeIssue) : []);
+        }
+        case 'get_issue': {
+          if (!Number.isFinite(number)) return err('Missing required parameter: number', 'MISSING_PARAM');
+          const r = await ghRequest('GET', `${base}/issues/${number}`, token);
+          if (r.status < 200 || r.status >= 300) return err(ghErrorMessage(r.status, r.text).message, ghErrorMessage(r.status, r.text).code);
+          return ok(summarizeIssue(JSON.parse(r.text)));
+        }
+        case 'list_issue_comments': {
+          if (!Number.isFinite(number)) return err('Missing required parameter: number', 'MISSING_PARAM');
+          const r = await ghRequest('GET', `${base}/issues/${number}/comments?page=${page}&per_page=30`, token);
+          if (r.status < 200 || r.status >= 300) return err(ghErrorMessage(r.status, r.text).message, ghErrorMessage(r.status, r.text).code);
+          const arr = JSON.parse(r.text);
+          return ok(Array.isArray(arr) ? arr.map(summarizeComment) : []);
+        }
+        case 'list_pulls': {
+          const r = await ghRequest('GET', `${base}/pulls?state=${encodeURIComponent(state)}&page=${page}&per_page=30`, token);
+          if (r.status < 200 || r.status >= 300) return err(ghErrorMessage(r.status, r.text).message, ghErrorMessage(r.status, r.text).code);
+          const arr = JSON.parse(r.text);
+          return ok(Array.isArray(arr) ? arr.map(summarizePull) : []);
+        }
+        case 'get_pull': {
+          if (!Number.isFinite(number)) return err('Missing required parameter: number', 'MISSING_PARAM');
+          const r = await ghRequest('GET', `${base}/pulls/${number}`, token);
+          if (r.status < 200 || r.status >= 300) return err(ghErrorMessage(r.status, r.text).message, ghErrorMessage(r.status, r.text).code);
+          return ok(summarizePull(JSON.parse(r.text)));
+        }
+        case 'get_pull_diff': {
+          if (!Number.isFinite(number)) return err('Missing required parameter: number', 'MISSING_PARAM');
+          const r = await ghRequest('GET', `${base}/pulls/${number}`, token, undefined, 'application/vnd.github.v3.diff');
+          if (r.status < 200 || r.status >= 300) return err(ghErrorMessage(r.status, r.text).message, ghErrorMessage(r.status, r.text).code);
+          return ok(r.text.slice(0, 60000));
+        }
+        case 'list_checks': {
+          const rawRef = str(args.ref).trim();
+          if (!rawRef) return err('Missing required parameter: ref', 'MISSING_PARAM');
+          let sha = rawRef;
+          if (/^\d+$/.test(rawRef)) {
+            const pr = await ghRequest('GET', `${base}/pulls/${rawRef}`, token);
+            if (pr.status < 200 || pr.status >= 300) return err(ghErrorMessage(pr.status, pr.text).message, ghErrorMessage(pr.status, pr.text).code);
+            sha = String(JSON.parse(pr.text)?.head?.sha || '');
+            if (!sha) return err(`Pull request ${rawRef} has no head SHA`, 'NO_HEAD_SHA');
+          }
+          const statusRes = await ghRequest('GET', `${base}/commits/${encodeURIComponent(sha)}/status`, token);
+          const checksRes = await ghRequest('GET', `${base}/commits/${encodeURIComponent(sha)}/check-runs?per_page=30`, token);
+          if (statusRes.status < 200 || statusRes.status >= 300) return err(ghErrorMessage(statusRes.status, statusRes.text).message, ghErrorMessage(statusRes.status, statusRes.text).code);
+          const st = JSON.parse(statusRes.text);
+          const result: Record<string, unknown> = { ref: sha, combined_state: st?.state ?? '' };
+          if (checksRes.status >= 200 && checksRes.status < 300) {
+            const cr = JSON.parse(checksRes.text);
+            result.total_count = cr?.total_count ?? 0;
+            result.check_runs = Array.isArray(cr?.check_runs) ? cr.check_runs.map(summarizeCheckRun) : [];
+          } else {
+            result.total_count = 0;
+            result.check_runs = [];
+          }
+          return ok(result);
+        }
+      }
+      return err(`Unknown action: ${action}`, 'UNKNOWN_ACTION');
+    } catch (e) {
+      return err(`GitHub request failed: ${(e as Error).message}`, 'GITHUB_REQUEST_FAILED');
+    }
+  },
+};
+
+const githubWriteTool: ToolDef = {
+  name: 'githubWrite',
+  description: 'Write to GitHub: create or update issues, comment on issues or pull requests, create pull requests, submit pull request reviews (APPROVE / REQUEST_CHANGES / COMMENT), and merge pull requests. Default repository is the current workspace remote; override with repo="owner/repo".',
+  permission: 'ask',
+  parameters: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', description: `Write action: ${GITHUB_WRITE_ACTIONS.join(' / ')}` },
+      repo: { type: 'string', description: 'Repository as "owner/repo". Optional.' },
+      number: { type: 'integer', description: 'Issue or pull request number' },
+      title: { type: 'string', description: 'Issue or pull request title' },
+      body: { type: 'string', description: 'Markdown body text' },
+      state: { type: 'string', description: 'Target state for update_issue: open / closed' },
+      head: { type: 'string', description: 'Source branch for create_pull' },
+      base: { type: 'string', description: 'Target branch for create_pull' },
+      event: { type: 'string', description: 'Review verdict for review_pull: APPROVE / REQUEST_CHANGES / COMMENT' },
+      merge_method: { type: 'string', description: 'Merge strategy for merge_pull: merge / squash / rebase' },
+    },
+    required: ['action'],
+  },
+  buildPermission(args) {
+    return {
+      title: `Confirm GitHub ${str(args.action, 'write')}`,
+      summary: `AI requests GitHub write: ${str(args.action, 'write')}`,
+      details: formatArgsPreview(args),
+      argsPreview: formatArgsPreview(args),
+      patterns: ['githubWrite'],
+      rememberable: true,
+    };
+  },
+  async execute(args) {
+    const action = str(args.action).toLowerCase();
+    if (!action) return err('Missing required parameter: action', 'MISSING_ACTION');
+    if (!GITHUB_WRITE_ACTIONS.includes(action)) {
+      return err(`Unknown githubWrite action: ${action}. Valid: ${GITHUB_WRITE_ACTIONS.join(', ')}`, 'UNKNOWN_ACTION');
+    }
+    let repo: { owner: string; repo: string };
+    try {
+      repo = resolveGithubRepo(args);
+    } catch (e) {
+      return err((e as Error).message, 'MISSING_REPO');
+    }
+    const token = githubTokenOf();
+    if (!token) return err('No GitHub token configured. Add a personal access token in Settings → GitHub, or set GITHUB_TOKEN on the server.', 'NO_TOKEN');
+    const { owner, repo: name } = repo;
+    const number = args.number != null ? Number(args.number) : NaN;
+    const base = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+    try {
+      const fail = (r: { status: number; text: string }) => {
+        const e = ghErrorMessage(r.status, r.text);
+        return err(e.message, e.code);
+      };
+      const created = (o: any) => ok({ number: o?.number ?? o?.id ?? -1, html_url: o?.html_url ?? '', created_at: o?.created_at ?? '' });
+      switch (action) {
+        case 'create_issue': {
+          const title = str(args.title).trim();
+          if (!title) return err('Missing required parameter: title', 'MISSING_PARAM');
+          const r = await ghRequest('POST', `${base}/issues`, token, { title, body: str(args.body) });
+          if (r.status < 200 || r.status >= 300) return fail(r);
+          return created(JSON.parse(r.text));
+        }
+        case 'update_issue': {
+          if (!Number.isFinite(number)) return err('Missing required parameter: number', 'MISSING_PARAM');
+          const payload: Record<string, unknown> = {};
+          if (str(args.title).trim()) payload.title = str(args.title).trim();
+          if (args.body !== undefined) payload.body = str(args.body);
+          if (str(args.state).trim()) payload.state = str(args.state).trim();
+          const r = await ghRequest('PATCH', `${base}/issues/${number}`, token, payload);
+          if (r.status < 200 || r.status >= 300) return fail(r);
+          return ok(summarizeIssue(JSON.parse(r.text)));
+        }
+        case 'comment_issue': {
+          if (!Number.isFinite(number)) return err('Missing required parameter: number', 'MISSING_PARAM');
+          const body = str(args.body);
+          if (!body.trim()) return err('Missing required parameter: body', 'MISSING_PARAM');
+          const r = await ghRequest('POST', `${base}/issues/${number}/comments`, token, { body });
+          if (r.status < 200 || r.status >= 300) return fail(r);
+          return created(JSON.parse(r.text));
+        }
+        case 'create_pull': {
+          const title = str(args.title).trim();
+          const head = str(args.head).trim();
+          const baseBranch = str(args.base).trim();
+          if (!title) return err('Missing required parameter: title', 'MISSING_PARAM');
+          if (!head) return err('Missing required parameter: head', 'MISSING_PARAM');
+          if (!baseBranch) return err('Missing required parameter: base', 'MISSING_PARAM');
+          const r = await ghRequest('POST', `${base}/pulls`, token, { title, head, base: baseBranch, body: str(args.body) });
+          if (r.status < 200 || r.status >= 300) return fail(r);
+          return ok(summarizePull(JSON.parse(r.text)));
+        }
+        case 'review_pull': {
+          if (!Number.isFinite(number)) return err('Missing required parameter: number', 'MISSING_PARAM');
+          const event = str(args.event).toUpperCase();
+          if (!['APPROVE', 'REQUEST_CHANGES', 'COMMENT'].includes(event)) return err('Missing or invalid parameter: event (APPROVE / REQUEST_CHANGES / COMMENT)', 'MISSING_PARAM');
+          const body = str(args.body).trim();
+          if (event !== 'APPROVE' && !body) return err('REQUEST_CHANGES and COMMENT reviews require a body explaining the decision.', 'MISSING_PARAM');
+          const payload: Record<string, unknown> = { event };
+          if (body) payload.body = body;
+          const r = await ghRequest('POST', `${base}/pulls/${number}/reviews`, token, payload);
+          if (r.status < 200 || r.status >= 300) return fail(r);
+          const review = JSON.parse(r.text);
+          return ok({ pull_request: number, state: review?.state ?? event, html_url: review?.html_url ?? '', submitted_at: review?.submitted_at ?? '' });
+        }
+        case 'merge_pull': {
+          if (!Number.isFinite(number)) return err('Missing required parameter: number', 'MISSING_PARAM');
+          const method = str(args.merge_method).trim() || 'merge';
+          if (!['merge', 'squash', 'rebase'].includes(method)) return err(`Invalid merge_method: ${method}`, 'MISSING_PARAM');
+          const r = await ghRequest('PUT', `${base}/pulls/${number}/merge`, token, { merge_method: method });
+          if (r.status < 200 || r.status >= 300) return fail(r);
+          return ok(JSON.parse(r.text));
+        }
+      }
+      return err(`Unknown action: ${action}`, 'UNKNOWN_ACTION');
+    } catch (e) {
+      return err(`GitHub request failed: ${(e as Error).message}`, 'GITHUB_REQUEST_FAILED');
+    }
+  },
+};
+
+// ---------------- subagent tools ----------------
+
+const taskTool: ToolDef = {
+  name: 'task',
+  description: 'Manage subagents: create / send / read / stop / del / list. Subagents have independent context and full tools, can run in parallel (max 5 running at once). You are notified when they finish; do not poll. Use send to append instructions or follow up on a finished subagent. create can take agent to pick a custom subagent.',
+  permission: 'ask',
+  parameters: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', description: 'create (default, spawn a subagent and run a task) / send / read / stop / del / list' },
+      id: { type: 'string', description: 'Sub-session id (required for read / send / stop / del)' },
+      description: { type: 'string', description: 'Short task title for create' },
+      prompt: { type: 'string', description: 'Full instructions for the subagent (required for create); becomes its first user message' },
+      agent: { type: 'string', description: 'Custom subagent name from the available subagents list (optional for create)' },
+      message: { type: 'string', description: 'Message body for send' },
+    },
+  },
+  buildPermission(args) {
+    const action = str(args.action, 'create') || 'create';
+    return {
+      title: `Confirm subagent ${action}`,
+      summary: action === 'create' ? `AI requests spawning a subagent: ${str(args.description) || str(args.prompt).slice(0, 80)}` : `AI requests subagent action: ${action}`,
+      details: formatArgsPreview(args),
+      argsPreview: formatArgsPreview(args),
+      patterns: ['task'],
+      rememberable: true,
+    };
+  },
+  async execute(args, ctx) {
+    const action = str(args.action, 'create').toLowerCase() || 'create';
+    try {
+      switch (action) {
+        case 'create':
+          return ok(createSubagent({ parentId: ctx.sessionId, prompt: str(args.prompt), description: str(args.description), agentName: str(args.agent) || undefined }));
+        case 'send':
+          return ok(sendToSubagent(ctx.sessionId, str(args.id), str(args.message)));
+        case 'read':
+          return ok(readSubagent(ctx.sessionId, str(args.id)));
+        case 'stop':
+          return ok(stopSubagent(ctx.sessionId, str(args.id)));
+        case 'del':
+          return ok(deleteSubagent(ctx.sessionId, str(args.id)));
+        case 'list':
+          return ok(listSubagents(ctx.sessionId));
+        default:
+          return err(`Unknown action: ${action}; supported: create / send / read / stop / del / list`, 'INVALID_ARGS');
+      }
+    } catch (e) {
+      return err((e as Error).message || 'Subagent task failed', 'TASK_ERROR');
+    }
+  },
+};
+
+const messageParentTool: ToolDef = {
+  name: 'messageParent',
+  description: 'Lets a subagent message its parent session: report progress, ask for help, or raise a decision. Non-blocking; keep working after the call.',
+  permission: 'auto',
+  readOnlySafe: true,
+  parameters: {
+    type: 'object',
+    properties: {
+      message: { type: 'string', description: 'Message for the parent session' },
+    },
+    required: ['message'],
+  },
+  async execute(args, ctx) {
+    try {
+      messageParentFromChild(ctx.sessionId, str(args.message));
+      return ok({ delivered: true });
+    } catch (e) {
+      return err((e as Error).message, 'MESSAGE_PARENT_ERROR');
+    }
+  },
+};
+
+const manageMcpTool: ToolDef = {
+  name: 'manageMcp',
+  description: 'Lists, adds or removes MCP servers (Model Context Protocol). add_stdio adds a local command server; add_http adds a remote HTTP server. Changes to the MCP config take effect for the current session after reconnect.',
+  permission: 'ask',
+  readOnlySafe: false,
+  parameters: {
+    type: 'object',
+    properties: {
+      action: { type: 'string', description: 'list / add_stdio / add_http / remove' },
+      server_name: { type: 'string', description: 'Server name (letters, numbers, underscores, hyphens)' },
+      command: { type: 'string', description: 'Launch command for add_stdio' },
+      args: { type: 'array', description: 'Command arguments for add_stdio', items: { type: 'string' } },
+      url: { type: 'string', description: 'Server URL for add_http' },
+      scope: { type: 'string', description: 'project / global (default: global)' },
+    },
+    required: ['action'],
+  },
+  async execute(args) {
+    const action = str(args.action).toLowerCase();
+    const scope = str(args.scope).toLowerCase() === 'project' ? 'project' : 'global';
+    try {
+      if (action === 'list') {
+        return ok({ servers: getMcpState().servers.map((s) => ({ name: s.name, scope: s.scope, type: s.config.command ? 'stdio' : 'http', enabled: s.config.enabled !== false, state: s.status.state, toolCount: s.status.toolCount, error: s.status.error })) });
+      }
+      if (action === 'add_stdio') {
+        const name = str(args.server_name).trim();
+        const command = str(args.command).trim();
+        if (!name) return err('Missing required parameter: server_name', 'MISSING_NAME');
+        if (!command) return err('Missing required parameter: command', 'MISSING_COMMAND');
+        saveMcpServer(name, scope, { command, args: Array.isArray(args.args) ? args.args.map(String) : [], enabled: true });
+        await reloadMcp();
+        return ok({ name, scope, added: true, message: 'MCP server added and connection attempted. Its tools are registered when connected.' });
+      }
+      if (action === 'add_http') {
+        const name = str(args.server_name).trim();
+        const url = str(args.url).trim();
+        if (!name) return err('Missing required parameter: server_name', 'MISSING_NAME');
+        if (!url) return err('Missing required parameter: url', 'MISSING_URL');
+        saveMcpServer(name, scope, { url, enabled: true });
+        await reloadMcp();
+        return ok({ name, scope, added: true, message: 'MCP server added and connection attempted. Its tools are registered when connected.' });
+      }
+      if (action === 'remove') {
+        const name = str(args.server_name).trim();
+        if (!name) return err('Missing required parameter: server_name', 'MISSING_NAME');
+        const removed = removeMcpServer(name, scope);
+        await reloadMcp();
+        if (!removed) return err(`MCP server not found in ${scope} config: ${name}`, 'NOT_FOUND');
+        return ok({ name, scope, removed: true });
+      }
+      return err(`Unknown action: ${action}. Valid: list / add_stdio / add_http / remove`, 'INVALID_ARGS');
+    } catch (e) {
+      return err((e as Error).message || 'MCP config change failed', 'MCP_CONFIG_ERROR');
+    }
+  },
+};
+
+const BUILTIN_TOOLS: ToolDef[] = [
   readFileTool,
   writeFileTool,
   editFileTool,
@@ -1404,9 +2255,32 @@ export const ALL_TOOLS: ToolDef[] = [
   planModeTool,
   memoryTool,
   loadSkillTool,
+  viewImageTool,
+  generateImageTool,
+  githubTool,
+  githubWriteTool,
+  taskTool,
+  messageParentTool,
+  manageMcpTool,
 ];
 
+export const ALL_TOOLS: ToolDef[] = [...BUILTIN_TOOLS];
 export const TOOLS_BY_NAME = new Map(ALL_TOOLS.map((t) => [t.name, t]));
+
+// MCP tools are registered dynamically by mcp.ts whenever servers connect or disconnect.
+setMcpToolRegistrar((mcpTools) => {
+  for (let i = ALL_TOOLS.length - 1; i >= 0; i--) {
+    const name = ALL_TOOLS[i].name;
+    if (name.startsWith('mcp__')) {
+      TOOLS_BY_NAME.delete(name);
+      ALL_TOOLS.splice(i, 1);
+    }
+  }
+  for (const tool of mcpTools) {
+    TOOLS_BY_NAME.set(tool.name, tool);
+    ALL_TOOLS.push(tool);
+  }
+});
 
 /** Tools blocked in read-only modes. */
 export function readOnlyBlockReason(toolName: string, args: Record<string, unknown>, mode: AgentMode): string | null {
@@ -1421,6 +2295,19 @@ export function readOnlyBlockReason(toolName: string, args: Record<string, unkno
   if (toolName === 'memory') {
     const action = str(args.action, 'list').toLowerCase();
     if (!['list', 'read'].includes(action)) return `${modeLabel} mode is read-only: memory ${action} is blocked.`;
+  }
+  if (toolName === 'githubWrite' || toolName === 'generateImage') {
+    return `${modeLabel} mode is read-only: ${toolName} is blocked. Do not try to call it.`;
+  }
+  if (toolName === 'task') {
+    const action = str(args.action, 'create').toLowerCase() || 'create';
+    if (!['list', 'read'].includes(action)) return `${modeLabel} mode is read-only: task ${action} is blocked.`;
+  }
+  if (toolName === 'manageMcp' && str(args.action).toLowerCase() !== 'list') {
+    return `${modeLabel} mode is read-only: manageMcp ${str(args.action)} is blocked. Only list is allowed.`;
+  }
+  if (toolName.startsWith('mcp__')) {
+    return `${modeLabel} mode is read-only: MCP tools are blocked because their side effects are unknown.`;
   }
   return null;
 }

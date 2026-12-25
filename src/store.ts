@@ -145,6 +145,25 @@ export const useStore = create<ChatState>((set, get) => {
         });
         break;
       }
+      case 'sync': {
+        const snap = event.snapshot;
+        const running: Record<string, boolean> = {};
+        for (const id of snap.running) running[id] = true;
+        const streaming: Record<string, StreamState> = {};
+        for (const stream of snap.streams) streaming[stream.sessionId] = stream;
+        set({
+          running,
+          streaming,
+          permissions: snap.permissions,
+          questions: snap.questions,
+          plans: snap.plans,
+          retries: snap.retries,
+          compactions: snap.compactions,
+          contextUsage: snap.contextUsage,
+          toolCapWarnings: snap.toolCapWarnings,
+        });
+        break;
+      }
       case 'workspace_changed': {
         set({
           health: state.health ? { ...state.health, workspace: event.workspace, workspaceName: event.workspaceName } : state.health,
@@ -325,6 +344,8 @@ export const useStore = create<ChatState>((set, get) => {
     onWsEvent(handleEvent);
     onWsOpen(() => {
       set({ connected: true });
+      // Ask for a fresh run snapshot right away so turns that kept running while offline resume cleanly.
+      sendWs({ type: 'sync_request' });
       void get().refreshConfig();
       void get().refreshSessions();
       const active = get().activeSessionId;

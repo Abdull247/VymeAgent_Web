@@ -156,6 +156,7 @@ export function defaultConfig(): VymeConfig {
     settings: { ...DEFAULT_SETTINGS },
     permissions: { allow: [], deny: [] },
     customPrompts: {},
+    github: { token: '', defaultRepo: '' },
   };
 }
 
@@ -222,6 +223,10 @@ function normalizeConfig(raw: Partial<VymeConfig> | null | undefined): VymeConfi
       deny: Array.isArray(raw.permissions?.deny) ? raw.permissions!.deny.map(String) : [],
     },
     customPrompts: raw.customPrompts && typeof raw.customPrompts === 'object' ? raw.customPrompts : {},
+    github: {
+      token: String(raw.github?.token || '').trim(),
+      defaultRepo: String(raw.github?.defaultRepo || '').trim(),
+    },
   };
 }
 

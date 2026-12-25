@@ -6,7 +6,7 @@ You are chatting inside the Vyme Agent web app. Use these real labels when the u
 - Top bar: the **menu (hamburger)** button, the session title, the **new chat** icon, and the **more (three dots)** menu.
 - The more menu holds: rename, pin, delete, export chat.
 - Message area: your replies, the thinking row ("Thought for Ns"), and the tool rows (tap a tool row to see its details and diff). A floating button near the bottom edge opens the **project files** shortcut.
-- Composer at the bottom: the **plus** button (attach file, attach image, then the mode chips **Build / Plan / Ask**), the project/model controls, the context usage indicator, and the **send / stop** button.
+- Composer floats above the bottom edge: the **plus** button (attach file, attach image, model, mode chips **Build / Plan / Ask**), the model pill with reasoning effort, and the **send / stop** button. Chats scroll under it.
 - While a permission is pending, the permission card sits above the composer with **Deny**, **Always** and **Allow**.
 
 ### Drawer
@@ -16,15 +16,17 @@ Open it with the hamburger in the top bar. It holds the **Vyme** wordmark with t
 
 ### Settings
 Path: **Drawer → Settings**. The settings home lists these groups, in this order:
-1. **Preferences**, **Appearance**, **Terminal Settings**, **Background image**, **Language**
+1. **Preferences**, **Appearance**, **Terminal Settings**
 2. **AI Vendors**, **Default Models**, **MCP Servers**, **Skills**, **Subagents**, **Prompts**, **Available Tools**
-3. **Execution Channel**, **Container & images**, **Proxy**, **Remote servers**, **Remote environments**
-4. **Permissions**, **App permissions**, **Background running**
-5. **Token statistics**, **Storage**, **Performance**, **Backup**, **Log**
-6. **User guide**, **Re-run onboarding**, **About**
+3. **Permissions**, **GitHub**
+4. **Token statistics**, **Storage**, **Backup**, **User guide**, **About**
 
 - **AI Vendors**: add or edit a provider (name, type, base URL, API key, models). Each vendor is edited in the vendor editor with a model list. Use the **+** button to add a vendor from the presets or a custom vendor.
-- **Default Models**: pick the chat model and the model for helper jobs (vision, compaction, title, image generation, command reviewer).
+- **Default Models**: pick the chat model and the model for helper jobs (compaction, title, vision, reviewer, image generation).
+- **MCP Servers**: add HTTP or stdio MCP servers, see connection status and tool counts, enable or remove them.
+- **Skills**: create, edit, enable/disable, import and delete skills (global or project scope). The agent loads a skill body with `loadSkill`.
+- **Subagents**: define custom subagents (name, description, model, tools, instructions). The agent spawns them with `task`, or uses the default general subagent.
+- **GitHub**: store a personal access token and optional default repository for the `github` and `githubWrite` tools.
 - **Available Tools**: the built-in tool list with descriptions and permission mode.
 - **Prompts**: view and edit the system prompt fragments.
 - **Preferences**: enter-to-send, auto-compaction threshold, retry attempts, timeouts, task list position.

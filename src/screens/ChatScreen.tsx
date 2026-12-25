@@ -191,13 +191,13 @@ export function ChatScreen() {
       {/* Messages */}
       <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain">
         {showWelcome ? (
-          <div className="flex h-full flex-col items-center justify-center pb-24">
+          <div className="flex h-full flex-col items-center justify-center pb-40">
             {todoPosition === 'below_title' && sessionId && <div className="w-full max-w-[780px]"><TodoBar todos={todos} /></div>}
             <Mascot size={150} className="mb-3" />
             <div className="font-display text-[22px] font-bold tracking-wide text-[var(--vyme-text)]">Say hello</div>
           </div>
         ) : (
-          <div className="pt-3">
+          <div className="pt-3 pb-[164px]">
             {todoPosition === 'below_title' && <div className="mx-auto w-full max-w-[780px]"><TodoBar todos={todos} /></div>}
             <MessageList
               session={session}
@@ -212,45 +212,54 @@ export function ChatScreen() {
         )}
       </div>
 
-      {/* Bottom area: panels + composer */}
-      <div className="relative z-10 shrink-0 bg-[var(--vyme-bg)] pt-3">
-        <div className="mx-auto w-full max-w-[780px]">
-          {todoPosition === 'above_input' && <TodoBar todos={todos} />}
-
-          {showCapWarning && capWarning && (
-            <div className="mx-4 mb-2 flex items-center gap-2 rounded-[12px] border border-[#fbbf24]/30 bg-[#fbbf24]/10 px-3.5 py-2 font-interface text-[13px] text-[#fcd34d]">
-              Tool call limit: {capWarning.used}/{capWarning.cap} used in this Chat-mode turn. Switch to Code mode for longer tasks.
+      {/* Floating bottom area: panels + composer sit over the message scroll, raised with space below the input bar. */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10">
+        <div className="composer-fade pointer-events-none absolute inset-x-0 -top-12 bottom-0" />
+        <div className="relative mx-auto w-full max-w-[780px]">
+          {todoPosition === 'above_input' && (
+            <div className="pointer-events-auto">
+              <TodoBar todos={todos} />
             </div>
           )}
 
-          {sessionPlans.map((p) => (
-            <PlanApprovalPanel key={p.requestId} request={p} onRespond={(approved) => respondPlan(p.requestId, approved)} />
-          ))}
-          {sessionQuestions.map((q) => (
-            <QuestionPanel key={q.requestId} request={q} onSubmit={(answers) => respondQuestion(q.requestId, answers)} />
-          ))}
-          {sessionPermissions.map((p) => (
-            <PermissionPanel key={p.requestId} request={p} onChoice={(choice) => respondPermission(p.requestId, choice)} />
-          ))}
+          {(showCapWarning || sessionPlans.length > 0 || sessionQuestions.length > 0 || sessionPermissions.length > 0 || Boolean(config && !hasProvider)) && (
+            <div className="pointer-events-auto">
+              {showCapWarning && capWarning && (
+                <div className="mx-4 mb-2 flex items-center gap-2 rounded-[12px] border border-[#fbbf24]/30 bg-[#fbbf24]/10 px-3.5 py-2 font-interface text-[13px] text-[#fcd34d]">
+                  Tool call limit: {capWarning.used}/{capWarning.cap} used in this Chat-mode turn. Switch to Code mode for longer tasks.
+                </div>
+              )}
 
-          {config && !hasProvider && (
-            <div className="mx-4 mb-2 flex items-center gap-3 rounded-[14px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] px-3.5 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="font-interface text-[14px] font-medium text-[var(--vyme-text)]">No AI vendor configured</div>
-                <div className="mt-0.5 font-sans-app text-[12.5px] leading-snug text-[var(--vyme-muted)]">Add a vendor and API key in Settings → AI Vendors to start chatting.</div>
-              </div>
-              <button
-                type="button"
-                onClick={() => openSettings('providers')}
-                className="flex shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 py-2 font-interface text-[13px] font-medium text-black hover:bg-white/90"
-              >
-                <Plus size={14} /> Add vendor
-              </button>
+              {sessionPlans.map((p) => (
+                <PlanApprovalPanel key={p.requestId} request={p} onRespond={(approved) => respondPlan(p.requestId, approved)} />
+              ))}
+              {sessionQuestions.map((q) => (
+                <QuestionPanel key={q.requestId} request={q} onSubmit={(answers) => respondQuestion(q.requestId, answers)} />
+              ))}
+              {sessionPermissions.map((p) => (
+                <PermissionPanel key={p.requestId} request={p} onChoice={(choice) => respondPermission(p.requestId, choice)} />
+              ))}
+
+              {config && !hasProvider && (
+                <div className="mx-4 mb-2 flex items-center gap-3 rounded-[14px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] px-3.5 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-interface text-[14px] font-medium text-[var(--vyme-text)]">No AI vendor configured</div>
+                    <div className="mt-0.5 font-sans-app text-[12.5px] leading-snug text-[var(--vyme-muted)]">Add a vendor and API key in Settings → AI Vendors to start chatting.</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openSettings('providers')}
+                    className="flex shrink-0 items-center gap-1.5 rounded-full bg-white px-3.5 py-2 font-interface text-[13px] font-medium text-black hover:bg-white/90"
+                  >
+                    <Plus size={14} /> Add vendor
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        <div className="pb-3 pb-safe">
+        <div className="pointer-events-auto relative pt-1 pb-[calc(env(safe-area-inset-bottom,0px)+20px)]">
           <Composer
             session={session}
             running={running}

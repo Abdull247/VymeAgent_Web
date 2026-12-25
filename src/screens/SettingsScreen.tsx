@@ -1,42 +1,37 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   BarChart3,
   Book,
   BookOpen,
   Box,
   Cloud,
-  Code2,
   Cpu,
   Download,
   FileText,
-  Globe,
-  HardDrive,
-  Image as ImageIcon,
+  Github,
   Info,
   Lock,
   MessageSquare,
   Moon,
   PieChart,
-  Plus,
   RefreshCw,
   Save,
-  Server,
-  Shield,
   SlidersHorizontal,
   Terminal as TerminalIcon,
-  Trash2,
   Upload,
   Users,
   Wrench,
   X,
-  Zap,
 } from 'lucide-react';
 import type { HelperModelRef, TokenUsage, VymeConfig, VymeSettings } from '@shared/types';
 import { useStore } from '../store';
-import { getJson, postJson, putJson, deleteJson } from '../lib/api';
+import { getJson, putJson, deleteJson } from '../lib/api';
 import { BackButton, ConfirmDialog, Segmented, Spinner, Toggle } from '../components/ui';
 import { ProvidersSection } from './settings/ProvidersSection';
+import { SkillsSection } from './settings/SkillsSection';
+import { SubAgentsSection } from './settings/SubAgentsSection';
+import { McpSection } from './settings/McpSection';
+import { GitHubSection } from './settings/GitHubSection';
 import {
   THEME_MODE_LABELS,
   THEME_PRESETS,
@@ -120,8 +115,6 @@ export function SettingsScreen(_props: SettingsScreenProps) {
         icon: <TerminalIcon size={21} strokeWidth={1.7} />,
         trailing: terminalThemeLabel(settings?.terminalTheme),
       },
-      { id: 'background', label: 'Background image', icon: <ImageIcon size={21} strokeWidth={1.7} />, trailing: 'None' },
-      { id: 'language', label: 'Language', icon: <Globe size={21} strokeWidth={1.7} />, trailing: 'English' },
     ],
     [
       { id: 'providers', label: 'AI Vendors', icon: <Cloud size={21} strokeWidth={1.7} /> },
@@ -133,27 +126,14 @@ export function SettingsScreen(_props: SettingsScreenProps) {
       { id: 'tools', label: 'Available Tools', icon: <Wrench size={21} strokeWidth={1.7} /> },
     ],
     [
-      { id: 'execution', label: 'Execution Channel', icon: <Zap size={21} strokeWidth={1.7} /> },
-      { id: 'container', label: 'Container & images', icon: <HardDrive size={21} strokeWidth={1.7} /> },
-      { id: 'proxy', label: 'Proxy', icon: <Globe size={21} strokeWidth={1.7} /> },
-      { id: 'remoteServers', label: 'Remote servers', icon: <Server size={21} strokeWidth={1.7} /> },
-      { id: 'remoteEnvironments', label: 'Remote environments', icon: <Cloud size={21} strokeWidth={1.7} /> },
-    ],
-    [
       { id: 'permissions', label: 'Permissions', icon: <Lock size={21} strokeWidth={1.7} /> },
-      { id: 'appPermissions', label: 'App permissions', icon: <Shield size={21} strokeWidth={1.7} /> },
-      { id: 'backgroundRun', label: 'Background running', icon: <RefreshCw size={21} strokeWidth={1.7} /> },
+      { id: 'github', label: 'GitHub', icon: <Github size={21} strokeWidth={1.7} /> },
     ],
     [
       { id: 'tokenStats', label: 'Token statistics', icon: <BarChart3 size={21} strokeWidth={1.7} /> },
       { id: 'storage', label: 'Storage', icon: <PieChart size={21} strokeWidth={1.7} /> },
-      { id: 'performance', label: 'Performance', icon: <Activity size={21} strokeWidth={1.7} /> },
       { id: 'backup', label: 'Backup', icon: <Save size={21} strokeWidth={1.7} /> },
-      { id: 'log', label: 'Log', icon: <FileText size={21} strokeWidth={1.7} /> },
-    ],
-    [
       { id: 'userGuide', label: 'User guide', icon: <BookOpen size={21} strokeWidth={1.7} /> },
-      { id: 'onboarding', label: 'Re-run onboarding', icon: <Zap size={21} strokeWidth={1.7} /> },
       { id: 'about', label: 'About', icon: <Info size={21} strokeWidth={1.7} /> },
     ],
   ];
@@ -167,6 +147,7 @@ export function SettingsScreen(_props: SettingsScreenProps) {
           {isMenu && <h1 className="font-serif-app text-[29px] font-semibold leading-none tracking-tight">Settings</h1>}
         </div>
 
+        <div key={section} className="settings-page">
         {isMenu && (
           <div className="mt-7 space-y-5">
             {groups.map((group, gi) => (
@@ -176,7 +157,7 @@ export function SettingsScreen(_props: SettingsScreenProps) {
                     key={item.id}
                     type="button"
                     onClick={() => openSettings(item.id)}
-                    className="flex h-[56px] w-full items-center gap-4 rounded-[16px] bg-[var(--vyme-surface)] px-4 text-left transition hover:bg-[var(--vyme-surface-2)]"
+                    className="settings-item flex h-[56px] w-full items-center gap-4 rounded-[16px] bg-[var(--vyme-surface)] px-4 text-left hover:bg-[var(--vyme-surface-2)]"
                   >
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center text-[var(--vyme-text)]">{item.icon}</span>
                     <span className="min-w-0 flex-1 truncate font-sans-app text-[17px] text-[var(--vyme-text)]">{item.label}</span>
@@ -205,36 +186,21 @@ export function SettingsScreen(_props: SettingsScreenProps) {
           <TerminalSection settings={settings} onCommit={commitSettings} />
         )}
 
-        {section === 'background' && (
-          <SimpleSection
-            title="Background image"
-            icon={<ImageIcon size={20} />}
-            description="Custom chat background images are not part of the web v1. The chat uses your selected theme colors instead."
-          />
-        )}
-
-        {section === 'language' && (
-          <div>
-            <SectionTitle title="Language" />
-            <Card>
-              <div className="flex items-center justify-between px-4 py-3.5">
-                <div>
-                  <div className="font-interface text-[15px]">English</div>
-                  <div className="mt-0.5 font-sans-app text-[12.5px] text-[var(--vyme-muted)]">The web version currently ships with English only.</div>
-                </div>
-                <span className="rounded-full bg-[#4ade80]/15 px-2.5 py-1 font-interface text-[12px] text-[#4ade80]">Active</span>
-              </div>
-            </Card>
-          </div>
-        )}
-
         {section === 'defaultModels' && config && (
           <DefaultModelsSection config={config} />
         )}
 
+        {section === 'mcp' && <McpSection />}
+
+        {section === 'skills' && <SkillsSection />}
+
+        {section === 'subagents' && <SubAgentsSection />}
+
         {section === 'prompts' && <PromptsSection />}
 
         {section === 'tools' && <ToolsSection />}
+
+        {section === 'github' && config && <GitHubSection config={config} />}
 
         {section === 'permissions' && config && (
           <PermissionsSection config={config} />
@@ -253,7 +219,11 @@ export function SettingsScreen(_props: SettingsScreenProps) {
               <KVRow label="Usage stats" value="<config folder>/usage.json" />
               <KVRow label="Attachments" value="<config folder>/attachments/" />
               <KVRow label="Tool output" value="<config folder>/tool-output/" />
-              <KVRow label="Memory / skills / custom prompts" value="<config folder>/memory, skills, prompts.custom" />
+              <KVRow label="Generated images" value="<config folder>/generated-images/" />
+              <KVRow label="Vision sessions" value="<config folder>/vision-sessions/" />
+              <KVRow label="Memory / skills / subagents" value="<config folder>/memory, skills, agents" />
+              <KVRow label="MCP servers" value="<config folder>/mcp.json and <project>/.vyme/mcp.json" />
+              <KVRow label="Custom prompts" value="<config folder>/prompts.custom/" />
             </Card>
           </div>
         )}
@@ -262,30 +232,12 @@ export function SettingsScreen(_props: SettingsScreenProps) {
 
         {section === 'userGuide' && <UserGuideSection />}
 
-        {section === 'onboarding' && (
-          <SimpleSection
-            title="Re-run onboarding"
-            icon={<Zap size={20} />}
-            description="The web version skips onboarding and opens directly on the chat screen. To get started, add an AI vendor in Settings → AI Vendors and pick a model from the chat composer."
-            action={
-              <button
-                type="button"
-                onClick={() => openSettings('providers')}
-                className="rounded-full bg-white px-4 py-2 font-interface text-[13.5px] font-medium text-black hover:bg-white/90"
-              >
-                Open AI Vendors
-              </button>
-            }
-          />
-        )}
-
         {section === 'about' && <AboutSection />}
 
         {section === 'permissions' && !config && <LoadingBlock />}
 
-        {['mcp', 'skills', 'subagents', 'execution', 'container', 'proxy', 'remoteServers', 'remoteEnvironments', 'appPermissions', 'backgroundRun', 'performance', 'log'].includes(section) && (
-          <PlaceholderSection section={section} />
-        )}
+        {section === 'providers' && !config && <LoadingBlock />}
+        </div>
       </div>
     </div>
   );
@@ -594,11 +546,12 @@ function DefaultModelsSection({ config }: { config: VymeConfig }) {
     }
   };
 
-  const helperDefs: { key: 'compaction' | 'title' | 'vision' | 'reviewer'; label: string; description: string }[] = [
+  const helperDefs: { key: 'compaction' | 'title' | 'vision' | 'reviewer' | 'image'; label: string; description: string }[] = [
     { key: 'compaction', label: 'Compaction model', description: 'Summarizes old context when the session gets long. Falls back to the main model.' },
     { key: 'title', label: 'Title & prompts model', description: 'Generates chat titles and refines system prompts. Falls back to the main model.' },
-    { key: 'vision', label: 'Vision model', description: 'Analyzes images. Falls back to the main model.' },
+    { key: 'vision', label: 'Vision model', description: 'Analyzes images for the viewImage tool. Falls back to the main model.' },
     { key: 'reviewer', label: 'AI reviewer model', description: 'Optional safety review for high-risk commands before permission prompts.' },
+    { key: 'image', label: 'Image generation model', description: 'Used by the generateImage tool (for example gpt-image-1 or a Gemini image model). No fallback: set it to enable image generation.' },
   ];
 
   return (
@@ -1200,13 +1153,16 @@ function UserGuideSection() {
         <GuideCard title="4 · Workspace">
           The agent and editor work inside the folder where the server was started. Files outside that folder (except ~/.vyme) are rejected. Open the project files with the floating button above the composer or from the drawer.
         </GuideCard>
-        <GuideCard title="5 · Slash commands">
+        <GuideCard title="5 · Skills, MCP, subagents, GitHub">
+          Add instruction playbooks under <b>Skills</b> and Model Context Protocol servers under <b>MCP Servers</b>. The agent can spawn subagents with the task tool, generate images with generateImage (set the image model in Default Models) and read GitHub issues and pull requests with the GitHub tools (set your token in GitHub).
+        </GuideCard>
+        <GuideCard title="6 · Slash commands">
           <span className="font-mono-app text-[12.5px]">/compress</span> compacts the session context, <span className="font-mono-app text-[12.5px]">/init</span> analyzes the workspace and updates AGENTS.md, <span className="font-mono-app text-[12.5px]">/usage</span> shows token usage in the chat.
         </GuideCard>
-        <GuideCard title="6 · Drawer, editor, terminal, git">
+        <GuideCard title="7 · Drawer, editor, terminal, git">
           The drawer switches Chat / Code lists, opens the Monaco-based editor, a real shell terminal in the workspace, and Git status, diff, log and commit.
         </GuideCard>
-        <GuideCard title="7 · Config files">
+        <GuideCard title="8 · Config files">
           Everything is plain JSON under <span className="font-mono-app text-[12.5px]">~/.vyme</span>: <span className="font-mono-app text-[12.5px]">vyme.json</span>, <span className="font-mono-app text-[12.5px]">sessions/</span>, <span className="font-mono-app text-[12.5px]">usage.json</span>, custom prompts, memory and skills.
         </GuideCard>
       </div>
@@ -1249,77 +1205,6 @@ function AboutSection() {
       </p>
     </div>
   );
-}
-
-// ---------------- Placeholder sections ----------------
-
-const PLACEHOLDERS: Record<string, { title: string; icon: React.ReactNode; description: string }> = {
-  mcp: {
-    title: 'MCP Servers',
-    icon: <Box size={20} />,
-    description: 'Model Context Protocol servers are not supported in web v1. The built-in tools already cover files, search, shell, terminal, web and memory.',
-  },
-  skills: {
-    title: 'Skills',
-    icon: <Book size={20} />,
-    description: 'Skills placed under ~/.vyme/skills/<name>/SKILL.md can be loaded by the agent with the loadSkill tool. Managing and importing skills from the UI is planned for a later version.',
-  },
-  subagents: {
-    title: 'Subagents',
-    icon: <Users size={20} />,
-    description: 'Subagent tasks are not part of web v1. The main agent handles all work in a single loop.',
-  },
-  execution: {
-    title: 'Execution Channel',
-    icon: <Zap size={20} />,
-    description: 'On web there is only one execution channel: commands run directly on this machine, in the workspace folder, through your default shell.',
-  },
-  container: {
-    title: 'Container & images',
-    icon: <HardDrive size={20} />,
-    description: 'Linux containers and image management are not available in web v1. Commands execute on the host inside the workspace.',
-  },
-  proxy: {
-    title: 'Proxy',
-    icon: <Globe size={20} />,
-    description: 'A global HTTP proxy setting is not implemented in web v1. Set HTTPS_PROXY / HTTP_PROXY in the environment before starting the server if you need one.',
-  },
-  remoteServers: {
-    title: 'Remote servers',
-    icon: <Server size={20} />,
-    description: 'Remote SSH servers are not supported in web v1. Start the server on the machine or server you want the agent to work on.',
-  },
-  remoteEnvironments: {
-    title: 'Remote environments',
-    icon: <Cloud size={20} />,
-    description: 'Cloud sandboxes (instaBox and similar) are not available in web v1. The agent runs locally.',
-  },
-  appPermissions: {
-    title: 'App permissions',
-    icon: <Shield size={20} />,
-    description: 'Android runtime permissions do not apply on web. Filesystem access is limited to the workspace folder and ~/.vyme by the server.',
-  },
-  backgroundRun: {
-    title: 'Background running',
-    icon: <RefreshCw size={20} />,
-    description: 'The server keeps an agent turn running while you switch between chats or open the editor, terminal or git screens. Closing the browser tab does not stop a turn that is already running on the server.',
-  },
-  performance: {
-    title: 'Performance',
-    icon: <Activity size={20} />,
-    description: 'Streaming responses are pushed over WebSocket as they arrive. Performance profiling is not built into web v1.',
-  },
-  log: {
-    title: 'Log',
-    icon: <FileText size={20} />,
-    description: 'Server logs are printed in the terminal where you started Vyme. A UI log viewer is planned for a later version.',
-  },
-};
-
-function PlaceholderSection({ section }: { section: string }) {
-  const def = PLACEHOLDERS[section];
-  if (!def) return null;
-  return <SimpleSection title={def.title} icon={def.icon} description={def.description} />;
 }
 
 function SimpleSection({

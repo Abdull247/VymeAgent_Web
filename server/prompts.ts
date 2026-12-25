@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentMode, AppMode } from '../shared/types.js';
-import { ASSETS_DIR, CUSTOM_PROMPTS_DIR, MEMORY_DIR, SKILLS_DIR, VYME_DIR, getWorkspace } from './config.js';
+import { ASSETS_DIR, CUSTOM_PROMPTS_DIR, MEMORY_DIR, VYME_DIR, getWorkspace } from './config.js';
+import { formatSkillsList, getSkill as getRepoSkill } from './skills.js';
+import { formatSubagentsList } from './agents.js';
 
 const PROMPTS_DIR = path.join(ASSETS_DIR, 'prompts');
 
@@ -73,59 +75,10 @@ function stripLeadingComment(text: string): string {
 
 const LEADING_COMMENT = /^\s*<!--[\s\S]*?-->\s*/;
 
-function listSkillFiles(): { name: string; description: string; body: string; path: string }[] {
-  const roots = [path.join(SKILLS_DIR), path.join(getWorkspace(), '.vyme', 'skills')];
-  const results: { name: string; description: string; body: string; path: string }[] = [];
-  for (const root of roots) {
-    if (!fs.existsSync(root)) continue;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(root, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const skillFile = path.join(root, entry.name, 'SKILL.md');
-      if (!fs.existsSync(skillFile)) continue;
-      try {
-        const raw = fs.readFileSync(skillFile, 'utf8');
-        const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(raw);
-        let name = entry.name;
-        let description = '';
-        let body = raw;
-        if (match) {
-          const fm = match[1];
-          const nameMatch = /^name:\s*(.+)$/m.exec(fm);
-          const descMatch = /^description:\s*(.+)$/m.exec(fm);
-          if (nameMatch) name = nameMatch[1].trim().replace(/^["']|["']$/g, '');
-          if (descMatch) description = descMatch[1].trim().replace(/^["']|["']$/g, '');
-          body = raw.slice(match[0].length).trim();
-        }
-        results.push({ name, description, body, path: skillFile });
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  return results;
-}
-
 export function getSkill(name: string): { name: string; description: string; body: string; path: string } | null {
-  if (!name) return null;
-  const lower = name.toLowerCase();
-  const all = listSkillFiles();
-  return (
-    all.find((s) => s.name.toLowerCase() === lower) ||
-    all.find((s) => s.name.toLowerCase().includes(lower) || lower.includes(s.name.toLowerCase())) ||
-    null
-  );
-}
-
-function formatSkills(): string {
-  const skills = listSkillFiles();
-  if (skills.length === 0) return '(none installed)';
-  return skills.map((s) => `- ${s.name}: ${s.description || '(no description)'}`).join('\n');
+  const skill = getRepoSkill(name);
+  if (!skill) return null;
+  return { name: skill.name, description: skill.description, body: skill.instructions, path: skill.dirPath };
 }
 
 function readProjectRules(): string | null {
@@ -163,27 +116,58 @@ function readMemory(): { global: string; project: string } {
 export interface PromptContext {
   appMode: AppMode;
   mode: AgentMode;
+  isSubagent?: boolean;
+  subagentName?: string;
+  subagentPrompt?: string;
 }
 
 export function buildSystemPrompt(ctx: PromptContext): string {
+  const envText = 'local machine shell (bash), accessed through the Vyme Agent web server';
+  const workspaceText = `~/workspace (local path: ${getWorkspace()})`;
+  const dateText = new Date().toISOString().slice(0, 10);
+  const memories = readMemory();
+  const rules = readProjectRules();
+
+  if (ctx.isSubagent) {
+    const base = stripLeadingComment(resolvePrompt('agent/subagent-base.md'));
+    const contextPrompt = stripLeadingComment(resolvePrompt('agent/subagent-context.md'))
+      .replace(/\{\{VYME_SUBAGENT_NAME\}\}/g, ctx.subagentName || 'subagent')
+      .replace(/\{\{VYME_WORKSPACE\}\}/g, workspaceText)
+      .replace(/\{\{VYME_ENVIRONMENT\}\}/g, envText)
+      .replace(/\{\{VYME_DATE\}\}/g, dateText);
+    const skills = `## Available skills\nSkills can expand what you can do. When the task relates to any skill below, call \`loadSkill\` and follow its body.\n${formatSkillsList()}`;
+    const memoryBlock = [
+      '## Memory',
+      '### Global memory',
+      memories.global || '(empty)',
+      '',
+      '### Project memory',
+      memories.project || '(empty)',
+    ].join('\n');
+    const rulesBlock = `## Project rules\nWorkspace project rules outrank general rules. Follow them.\n${rules || '(no AGENTS.md or CLAUDE.md in this workspace)'}`;
+    return [base, ctx.subagentPrompt || '', skills, memoryBlock, rulesBlock, contextPrompt]
+      .filter((s) => s && s.trim())
+      .join('\n\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+
   const topLevel = fs
     .readdirSync(PROMPTS_DIR)
     .filter((f) => /^\d+-.*\.md$/.test(f))
     .sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
 
   let raw = topLevel.map((f) => resolvePrompt(f)).join('\n\n');
-  const memories = readMemory();
-  const rules = readProjectRules();
 
   raw = raw
-    .replace(/\{\{VYME_SKILLS\}\}/g, formatSkills())
-    .replace(/\{\{VYME_SUBAGENTS\}\}/g, '(none installed)')
+    .replace(/\{\{VYME_SKILLS\}\}/g, formatSkillsList())
+    .replace(/\{\{VYME_SUBAGENTS\}\}/g, formatSubagentsList())
     .replace(/\{\{VYME_MEMORY_GLOBAL\}\}/g, memories.global || '(empty)')
     .replace(/\{\{VYME_MEMORY_PROJECT\}\}/g, memories.project || '(empty)')
     .replace(/\{\{VYME_PROJECT_RULES\}\}/g, rules || '(no AGENTS.md or CLAUDE.md in this workspace)')
-    .replace(/\{\{VYME_WORKSPACE\}\}/g, `~/workspace (local path: ${getWorkspace()})`)
-    .replace(/\{\{VYME_ENVIRONMENT\}\}/g, 'local machine shell (bash), accessed through the Vyme Agent web server')
-    .replace(/\{\{VYME_DATE\}\}/g, new Date().toISOString().slice(0, 10));
+    .replace(/\{\{VYME_WORKSPACE\}\}/g, workspaceText)
+    .replace(/\{\{VYME_ENVIRONMENT\}\}/g, envText)
+    .replace(/\{\{VYME_DATE\}\}/g, dateText);
 
   const personalityFile = ctx.appMode === 'CHAT' ? 'agent/chat-mode.md' : 'agent/code-mode.md';
   let personality = stripLeadingComment(resolvePrompt(personalityFile));

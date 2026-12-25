@@ -59,6 +59,7 @@ export interface VymeConfig {
     title?: HelperModelRef;
     vision?: HelperModelRef;
     reviewer?: HelperModelRef;
+    image?: HelperModelRef;
   };
   settings: VymeSettings;
   permissions: {
@@ -66,6 +67,10 @@ export interface VymeConfig {
     deny: string[];
   };
   customPrompts?: Record<string, string>;
+  github?: {
+    token?: string;
+    defaultRepo?: string;
+  };
 }
 
 export type AppMode = 'CHAT' | 'CODE';
@@ -118,6 +123,8 @@ export interface ChatSession {
   totalOutputTokens: number;
   lastInputTokens: number;
   isPinned: boolean;
+  parentId?: string | null;
+  subagentType?: string | null;
   compaction?: {
     summary: string;
     upToMessageId: string;
@@ -287,7 +294,73 @@ export interface TokenUsage {
   byDay: Record<string, { inputTokens: number; outputTokens: number; calls: number }>;
 }
 
+export type SkillScope = 'global' | 'project';
+
+export interface SkillEntry {
+  name: string;
+  description: string;
+  instructions: string;
+  requiredTools: string[];
+  scope: SkillScope;
+  disabled: boolean;
+  dirPath: string;
+}
+
+export interface AgentDefinitionEntry {
+  name: string;
+  description: string;
+  model?: string;
+  provider?: string;
+  allowedTools: string[];
+  disallowedTools: string[];
+  prompt: string;
+  scope: SkillScope;
+  disabled: boolean;
+  filePath: string;
+}
+
+export type McpScope = 'global' | 'project';
+
+export interface McpServerConfig {
+  url?: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  enabled?: boolean;
+  disabledTools?: string[];
+}
+
+export interface McpServerEntry {
+  name: string;
+  scope: McpScope;
+  config: McpServerConfig;
+}
+
+export interface McpServerStatus {
+  name: string;
+  scope: McpScope;
+  state: 'connecting' | 'connected' | 'failed' | 'disabled';
+  toolCount: number;
+  tools: string[];
+  error?: string;
+}
+
+export interface RunSnapshot {
+  running: string[];
+  streams: StreamState[];
+  permissions: PermissionRequest[];
+  questions: QuestionRequest[];
+  plans: PlanApprovalRequest[];
+  retries: Record<string, { attempt: number; maxRetries: number; error: string }>;
+  compactions: Record<string, { status: 'started' | 'done' | 'failed'; message?: string }>;
+  contextUsage: Record<string, { tokens: number; budget: number; estimated: boolean }>;
+  toolCapWarnings: Record<string, { used: number; cap: number }>;
+}
+
 export type ServerEvent =
+  | { type: 'sync'; snapshot: RunSnapshot }
+  | { type: 'mcp_status'; statuses: McpServerStatus[] }
   | { type: 'hello'; workspace: string; workspaceName?: string; configDir: string }
   | { type: 'workspace_changed'; workspaces: WorkspaceInfo[]; active: string; workspace: string; workspaceName: string }
   | { type: 'session_updated'; session: ChatSession }
@@ -316,6 +389,7 @@ export type ServerEvent =
 
 export type ClientEvent =
   | { type: 'chat_send'; sessionId: string; text: string; attachments?: Attachment[] }
+  | { type: 'sync_request' }
   | { type: 'abort'; sessionId: string }
   | { type: 'permission_response'; sessionId: string; requestId: string; choice: 'once' | 'always' | 'reject' }
   | { type: 'question_response'; sessionId: string; requestId: string; answers: Record<string, string> }
