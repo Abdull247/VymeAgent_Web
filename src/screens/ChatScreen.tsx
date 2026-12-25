@@ -128,9 +128,8 @@ export function ChatScreen() {
 
   return (
     <div className="relative flex h-full flex-col overflow-hidden bg-[var(--vyme-bg)]">
-      {/* Header */}
-      <header className="absolute inset-x-0 top-0 z-20">
-        <div className="relative flex h-14 items-center gap-1 px-2">
+      {/* Header: sits in normal flow above the messages, so nothing scrolls under it. */}
+      <header className="relative z-20 flex h-14 shrink-0 items-center gap-1 bg-[var(--vyme-bg)] px-2">
           <IconButton label="Menu" onClick={() => setDrawerOpen(true)}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
               <line x1="4" y1="9" x2="20" y2="9" />
@@ -187,8 +186,6 @@ export function ChatScreen() {
               </div>
             )}
           </div>
-        </div>
-        <div className="pointer-events-none h-6 bg-gradient-to-b from-[var(--vyme-bg)] to-transparent" />
       </header>
 
       {/* Messages */}
@@ -200,7 +197,7 @@ export function ChatScreen() {
             <div className="font-display text-[22px] font-bold tracking-wide text-[var(--vyme-text)]">Say hello</div>
           </div>
         ) : (
-          <div className="pt-[64px]">
+          <div className="pt-3">
             {todoPosition === 'below_title' && <div className="mx-auto w-full max-w-[780px]"><TodoBar todos={todos} /></div>}
             <MessageList
               session={session}
@@ -216,7 +213,7 @@ export function ChatScreen() {
       </div>
 
       {/* Bottom area: panels + composer */}
-      <div className="relative z-10 shrink-0 bg-gradient-to-t from-[var(--vyme-bg)] via-[var(--vyme-bg)]/95 to-transparent pt-3">
+      <div className="relative z-10 shrink-0 bg-[var(--vyme-bg)] pt-3">
         <div className="mx-auto w-full max-w-[780px]">
           {todoPosition === 'above_input' && <TodoBar todos={todos} />}
 

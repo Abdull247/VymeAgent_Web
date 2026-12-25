@@ -11,3 +11,4 @@ test-demo.txt
 *.tsbuildinfo
 
 /projects/
+/.tmp/

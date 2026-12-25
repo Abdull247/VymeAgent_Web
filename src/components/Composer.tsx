@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   Check,
+  ChevronDown,
   Cpu,
   Image as ImageIcon,
   Map as MapIcon,
@@ -65,8 +66,6 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
   const [uploading, setUploading] = useState(0);
   const [showPlus, setShowPlus] = useState(false);
   const [reasoningOpen, setReasoningOpen] = useState(false);
-  const [focused, setFocused] = useState(false);
-  const [overflowing, setOverflowing] = useState(false);
   const [queued, setQueued] = useState<{ text: string; attachments: Attachment[] } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -86,9 +85,6 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
     if (!cfg) return true;
     return cfg.providers.some((p) => p.isEnabled && (p.apiKey || (p.apiKeys && p.apiKeys.length > 0)) && p.models.length > 0);
   });
-
-  // Mobile behavior: the bar is slim until the field is focused, grows to multiple lines, or has attachments.
-  const expanded = focused || overflowing || attachments.length > 0;
 
   const showSlash = !running && text.startsWith('/') && !text.includes('\n') && !text.trim().includes(' ');
   const filteredCommands = showSlash
@@ -116,14 +112,13 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
     return () => window.removeEventListener('mousedown', onClick);
   }, [showPlus]);
 
-  // Auto-grow textarea up to 140px (same cap as the mobile app).
+  // Auto-grow textarea with its content (one line starts at 20px, capped at 160px).
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    const next = Math.min(140, Math.max(44, el.scrollHeight));
+    const next = Math.min(160, Math.max(20, el.scrollHeight));
     el.style.height = `${next}px`;
-    setOverflowing(el.scrollHeight > 44);
   }, [text]);
 
   const submit = () => {
@@ -182,9 +177,15 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
   const hasContent = text.trim().length > 0 || attachments.length > 0 || queued != null;
   const canSend = text.trim().length > 0 || attachments.length > 0;
   const showStop = running && !canSend;
+  const modelLabel = modelInfo?.model
+    ? modelInfo.model.length > 22
+      ? `${modelInfo.model.slice(0, 22)}…`
+      : modelInfo.model
+    : 'Select model';
+  const effortLabel = EFFORTS.find((e) => e.value === reasoningEffort)?.label || 'Medium';
 
   return (
-    <div className={cn('relative mx-auto w-full max-w-[780px] transition-[padding] duration-[250ms] ease-out', expanded ? 'px-[6px]' : 'px-[10px]')}>
+    <div className="relative mx-auto w-full max-w-[780px] px-4">
       {/* Floating project files shortcut */}
       {!hasPanel && hasProvider && (
         <button
@@ -192,7 +193,7 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
           onClick={onOpenFiles}
           aria-label="Project files"
           title="Project files"
-          className="absolute -top-11 right-3 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--vyme-input-border)] bg-[var(--vyme-input-bg)]/95 text-[var(--vyme-text-2)] shadow-lg backdrop-blur transition hover:text-[var(--vyme-text)]"
+          className="absolute -top-11 right-4 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--vyme-input-border)] bg-[var(--vyme-surface)] text-[var(--vyme-muted)] transition-colors hover:text-[var(--vyme-text)]"
         >
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -243,7 +244,7 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
       {showPlus && (
         <div
           ref={plusWrapRef}
-          className="absolute bottom-[calc(100%-6px)] left-2.5 z-30 w-[248px] overflow-hidden rounded-[18px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] py-1.5 shadow-2xl animate-pop"
+          className="absolute bottom-[calc(100%-6px)] left-4 z-30 w-[248px] overflow-hidden rounded-[15px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] py-1.5 shadow-2xl animate-pop"
         >
           <MenuBtn
             icon={<Paperclip size={18} />}
@@ -290,18 +291,15 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
         </div>
       )}
 
-      {/* Composer pill: collapsed = one slim row, expanded = text row + plus / model / reasoning / send row */}
+      {/* Composer: rounded 15px shell, text on top, toolbar row below (same layout as OpenHands). */}
       <div
-        className={cn(
-          'relative border bg-[var(--vyme-input-bg)] shadow-[0_8px_28px_rgba(0,0,0,0.35)] transition-[border-radius] duration-[250ms] ease-out',
-          expanded ? 'rounded-[24px]' : 'rounded-[28px]',
-        )}
+        className="composer-shell relative rounded-[15px] border bg-[var(--vyme-input-bg)] px-3 pt-2.5 pb-2"
         style={{ borderColor: 'var(--vyme-input-border)' }}
       >
         {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-2 px-3 pt-2 pb-0.5">
+          <div className="flex flex-wrap gap-2 pb-2">
             {attachments.map((a) => (
-              <div key={a.id} className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.05] py-1 pr-1.5 pl-2 text-[12px]">
+              <div key={a.id} className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.05] py-1 pr-1.5 pl-2 text-[12px]">
                 {a.isImage && a.dataUrl ? (
                   <img src={a.dataUrl} alt={a.name} className="h-7 w-7 rounded object-cover" />
                 ) : (
@@ -319,96 +317,83 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
               </div>
             ))}
             {uploading > 0 && (
-              <div className="flex items-center gap-1.5 rounded-xl bg-white/[0.05] px-2.5 py-1.5 text-[12px] text-[var(--vyme-muted)]">
+              <div className="flex items-center gap-1.5 rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[12px] text-[var(--vyme-muted)]">
                 <Spinner size={12} /> Uploading…
               </div>
             )}
           </div>
         )}
 
-        <div className="relative">
-          {/* Text row: side slots leave room for plus and send in the collapsed state; bottom slot opens for the tools row when expanded. */}
-          <div
-            className="transition-all duration-[250ms] ease-out"
-            style={{
-              paddingLeft: expanded ? 0 : 40,
-              paddingRight: expanded ? 0 : 40,
-              paddingBottom: expanded ? 44 : 0,
-            }}
-          >
-            <textarea
-              ref={textareaRef}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={onKeyDown}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              rows={1}
-              placeholder={running ? 'Press enter to queue…' : 'Type a message to chat with AI…'}
-              className="composer-input block min-h-[44px] w-full resize-none bg-transparent px-2.5 py-[10px] font-sans-app text-[16px] leading-[24px] text-[var(--vyme-text)] outline-none placeholder:italic placeholder:text-[var(--vyme-subtle)]"
-              style={{ maxHeight: 140 }}
-            />
-          </div>
+        <div className="pb-2.5">
+          <textarea
+            ref={textareaRef}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKeyDown}
+            rows={1}
+            placeholder={running ? 'Press enter to queue…' : 'Type a message to chat with AI…'}
+            className="composer-input block min-h-[20px] w-full resize-none bg-transparent p-0 font-sans-app text-[16px] leading-[20px] text-[var(--vyme-text)] outline-none placeholder:text-[var(--vyme-subtle)]"
+            style={{ maxHeight: 160 }}
+          />
+        </div>
 
-          {/* Tools row: sits at the bottom of the pill in both states. */}
-          <div className="absolute inset-x-0 bottom-0 flex h-11 items-center">
+        <div className="flex w-full min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1">
             <button
               type="button"
               aria-label="Add attachment"
               onClick={() => setShowPlus((v) => !v)}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--vyme-input-btn)] text-[var(--vyme-text)] transition hover:opacity-80"
+              className={cn(
+                'flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors duration-75',
+                showPlus
+                  ? 'bg-white/10 text-[var(--vyme-text)]'
+                  : 'text-[var(--vyme-muted)] hover:bg-white/10 hover:text-[var(--vyme-text)]',
+              )}
             >
-              <Plus size={20} strokeWidth={2} />
+              <Plus size={16} strokeWidth={2} />
             </button>
 
-            <div
-              className={cn(
-                'flex items-center overflow-hidden transition-all duration-[250ms] ease-out',
-                expanded ? 'w-9 opacity-100' : 'w-0 opacity-0',
-              )}
+            <button
+              type="button"
+              aria-label="Select model"
+              title={modelInfo?.model || 'Select model'}
+              onClick={onOpenModel}
+              className="inline-flex h-7 max-w-[220px] min-w-0 items-center gap-1.5 rounded-full border border-transparent px-2 text-[12px] leading-5 whitespace-nowrap transition-colors duration-75 hover:border-[var(--vyme-input-border)] hover:bg-white/10"
             >
-              <button
-                type="button"
-                aria-label="Select model"
-                title="Select model"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={onOpenModel}
-                disabled={!expanded}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition hover:bg-white/8"
-              >
-                <ModelLogo model={modelInfo?.model} size={20} />
-              </button>
-            </div>
-
-            <div className="flex-1" />
-
-            <div
-              className={cn(
-                'flex items-center overflow-hidden transition-all duration-[250ms] ease-out',
-                expanded ? 'w-9 opacity-100' : 'w-0 opacity-0',
+              <ModelLogo model={modelInfo?.model} size={15} />
+              <span className="truncate font-medium text-[var(--vyme-text)]">{modelLabel}</span>
+              {modelInfo?.model && (
+                <>
+                  <span className="text-[var(--vyme-muted)] opacity-50" aria-hidden>
+                    ·
+                  </span>
+                  <span className="truncate text-[var(--vyme-muted)]">{effortLabel}</span>
+                </>
               )}
-            >
-              <button
-                type="button"
-                aria-label="Reasoning effort"
-                title={`Reasoning effort: ${reasoningEffort}`}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => setReasoningOpen(true)}
-                disabled={!expanded || running}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--vyme-text-2)] transition hover:bg-white/8 hover:text-[var(--vyme-text)] disabled:opacity-40"
-              >
-                <Zap size={19} strokeWidth={1.9} />
-              </button>
-            </div>
+              <ChevronDown size={13} className="shrink-0 text-[var(--vyme-muted)]" />
+            </button>
 
+            <button
+              type="button"
+              aria-label="Reasoning effort"
+              title={`Reasoning effort: ${reasoningEffort}`}
+              onClick={() => setReasoningOpen(true)}
+              disabled={running}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--vyme-muted)] transition-colors duration-75 hover:bg-white/10 hover:text-[var(--vyme-text)] disabled:opacity-40"
+            >
+              <Zap size={15} strokeWidth={2} />
+            </button>
+          </div>
+
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
             {showStop ? (
               <button
                 type="button"
                 aria-label="Stop"
                 onClick={abort}
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--vyme-red)] text-white transition hover:opacity-90"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--vyme-red)] text-white transition hover:opacity-90"
               >
-                <Square size={13} fill="currentColor" />
+                <Square size={11} fill="currentColor" />
               </button>
             ) : (
               <button
@@ -417,15 +402,15 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
                 disabled={!canSend || uploading > 0}
                 onClick={submit}
                 className={cn(
-                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition',
+                  'flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-opacity duration-75',
                   !canSend || uploading > 0
-                    ? 'bg-[var(--vyme-input-btn)] text-[var(--vyme-subtle)]'
+                    ? 'cursor-not-allowed bg-white/10 text-[var(--vyme-muted)]'
                     : running
-                      ? 'bg-[#f59e0b] text-white hover:opacity-90'
-                      : 'bg-[var(--vyme-send)] text-[var(--vyme-send-fg)] hover:opacity-90',
+                      ? 'bg-[#f59e0b] text-white hover:opacity-85'
+                      : 'bg-[var(--vyme-send)] text-[var(--vyme-send-fg)] hover:opacity-85',
                 )}
               >
-                <ArrowUp size={19} strokeWidth={2.4} />
+                <ArrowUp size={16} strokeWidth={2.2} />
               </button>
             )}
           </div>

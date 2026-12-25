@@ -408,6 +408,15 @@ html[data-mode='light'] .model-logo-tint {
   filter: brightness(0);
 }
 
+/* Composer shell: subtle focus ring only while the text field itself has focus (OpenHands style). */
+.composer-shell {
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.composer-shell:has(.composer-input:focus) {
+  border-color: color-mix(in srgb, var(--vyme-text) 42%, var(--vyme-input-border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--vyme-text) 12%, transparent);
+}
+
 /* Composer placeholder: keep one line with a trailing ellipsis */
 .composer-input::placeholder {
   white-space: nowrap;
