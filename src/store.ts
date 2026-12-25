@@ -17,6 +17,7 @@ import type {
 } from '@shared/types';
 import { deleteJson, getJson, patchJson, postJson, putJson } from './lib/api';
 import { connectWs, onWsClose, onWsEvent, onWsOpen, sendWs } from './lib/ws';
+import { chatPath, navigate, parseRoute, savedViewQuery, settingsPath } from './lib/router';
 
 export type MainView = 'chat' | 'editor' | 'terminal' | 'git' | 'projects';
 
@@ -93,9 +94,11 @@ export interface ChatState {
   createWorkspace: (name: string) => Promise<void>;
   deleteWorkspace: (name: string) => Promise<void>;
   refreshSessions: () => Promise<void>;
-  selectSession: (id: string) => Promise<void>;
+  selectSession: (id: string, opts?: { updateUrl?: boolean }) => Promise<void>;
   newSession: (appMode?: AppMode) => Promise<void>;
   deleteSession: (id: string) => Promise<void>;
+  editMessage: (sessionId: string, messageId: string, content: string) => Promise<void>;
+  deleteMessage: (sessionId: string, messageId: string) => Promise<void>;
   patchSession: (id: string, patch: Partial<ChatSession>) => Promise<ChatSession | null>;
   setSessionMode: (mode: AgentMode) => Promise<void>;
   setUiAppMode: (mode: AppMode) => Promise<void>;
@@ -220,6 +223,20 @@ export const useStore = create<ChatState>((set, get) => {
         // also update session updatedAt ordering if needed later
         break;
       }
+      case 'message_updated': {
+        if (state.detail && state.detail.session.id === event.sessionId) {
+          const messages = state.detail.messages.map((m) => (m.id === event.message.id ? event.message : m));
+          set({ detail: { ...state.detail, messages } });
+        }
+        break;
+      }
+      case 'messages_deleted': {
+        if (state.detail && state.detail.session.id === event.sessionId) {
+          const ids = new Set(event.messageIds);
+          set({ detail: { ...state.detail, messages: state.detail.messages.filter((m) => !ids.has(m.id)) } });
+        }
+        break;
+      }
       case 'assistant_stream': {
         set({ streaming: { ...state.streaming, [event.state.sessionId]: event.state } });
         break;
@@ -337,9 +354,36 @@ export const useStore = create<ChatState>((set, get) => {
     }
   }
 
+  /** Apply the current URL route (used by browser back/forward and first load). */
+  function applyLocationFromUrl(): void {
+    const route = parseRoute();
+    const state = get();
+    if (route.name === 'settings') {
+      set({ settingsOpen: true, settingsSection: route.section === 'menu' ? 'menu' : route.section, drawerOpen: false });
+      return;
+    }
+    if (route.name === 'editor' || route.name === 'terminal' || route.name === 'git') {
+      set({ settingsOpen: false, view: route.name, drawerOpen: false });
+      return;
+    }
+    if (route.name === 'projects') {
+      set({ settingsOpen: false, view: 'projects', drawerOpen: false });
+      return;
+    }
+    set({ settingsOpen: false, view: 'chat', drawerOpen: false });
+    if (route.name === 'chat' && route.sessionId) {
+      if (route.sessionId !== state.activeSessionId) void get().selectSession(route.sessionId, { updateUrl: false });
+    } else if (!state.activeSessionId) {
+      void get().refreshSessions();
+    } else {
+      navigate(chatPath(state.activeSessionId), { replace: true });
+    }
+  }
+
   function bindWs(): void {
     if (wsBound) return;
     wsBound = true;
+    window.addEventListener('popstate', applyLocationFromUrl);
     connectWs();
     onWsEvent(handleEvent);
     onWsOpen(() => {
@@ -400,6 +444,12 @@ export const useStore = create<ChatState>((set, get) => {
         get().showToast(`Cannot reach the Vyme server: ${(e as Error).message}`, 'error');
       }
       await get().refreshSessions();
+      const route = parseRoute();
+      if (route.name === 'settings') {
+        set({ settingsOpen: true, settingsSection: route.section === 'menu' ? 'menu' : route.section, drawerOpen: false });
+      } else if (route.name === 'editor' || route.name === 'terminal' || route.name === 'git') {
+        set({ settingsOpen: false, view: route.name, drawerOpen: false });
+      }
     },
 
     async refreshConfig() {
@@ -450,24 +500,33 @@ export const useStore = create<ChatState>((set, get) => {
       try {
         const json = await getJson<{ sessions: ChatSession[] } | ChatSession[]>('/api/sessions');
         const all = Array.isArray(json) ? json : (json as unknown as { sessions: ChatSession[] }).sessions || [];
-        let sessions = sortSessions(all);
+        const sessions = sortSessions(all);
         const state = get();
-        const appMode = state.uiAppMode;
-        const visible = sessions.filter((s) => s.appMode === appMode);
+        const route = parseRoute();
+        const onChatRoute = route.name === 'chat' || route.name === 'root';
+        const routeSessionId = route.name === 'chat' ? route.sessionId : undefined;
+        const desiredId = routeSessionId || state.activeSessionId || null;
+        const active = desiredId ? sessions.find((s) => s.id === desiredId) : undefined;
 
-        if (state.activeSessionId && sessions.some((s) => s.id === state.activeSessionId)) {
+        if (active) {
           set({ sessions });
-          const active = sessions.find((s) => s.id === state.activeSessionId)!;
           if (!state.detail || state.detail.session.id !== active.id) {
-            await get().selectSession(active.id);
+            await get().selectSession(active.id, { updateUrl: false });
           } else {
             set({ detail: { ...state.detail, session: active } });
           }
+          if (onChatRoute && (route.name === 'root' || route.sessionId !== active.id)) {
+            navigate(chatPath(active.id), { replace: true });
+          }
           return;
         }
+
+        const appMode = state.uiAppMode;
+        const visible = sessions.filter((s) => s.appMode === appMode);
         if (visible.length > 0) {
           set({ sessions });
-          await get().selectSession(visible[0].id);
+          await get().selectSession(visible[0].id, { updateUrl: false });
+          if (onChatRoute) navigate(chatPath(visible[0].id), { replace: true });
           return;
         }
         // No session in this mode: create a fresh one.
@@ -479,6 +538,7 @@ export const useStore = create<ChatState>((set, get) => {
             activeSessionId: created.id,
             detail: { session: created, messages: [] },
           });
+          if (onChatRoute) navigate(chatPath(created.id), { replace: true });
         } catch {
           /* ignore */
         }
@@ -487,7 +547,8 @@ export const useStore = create<ChatState>((set, get) => {
       }
     },
 
-    async selectSession(id) {
+    async selectSession(id, opts) {
+      const updateUrl = opts?.updateUrl !== false;
       try {
         const res = await getJson<{ detail: SessionDetail; running: boolean }>(`/api/sessions/${id}`);
         const state = get();
@@ -500,9 +561,22 @@ export const useStore = create<ChatState>((set, get) => {
           running,
           uiAppMode: res.detail.session.appMode,
           drawerOpen: false,
+          ...(updateUrl ? { view: 'chat' as const, settingsOpen: false } : {}),
         });
+        if (updateUrl) navigate(chatPath(id));
       } catch (e) {
-        get().showToast(`Could not open session: ${(e as Error).message}`, 'error');
+        if (updateUrl) {
+          get().showToast(`Could not open session: ${(e as Error).message}`, 'error');
+          set({ activeSessionId: null, detail: null });
+          navigate(chatPath(), { replace: true });
+          void get().refreshSessions();
+        } else {
+          const route = parseRoute();
+          if (route.name === 'chat' || route.name === 'root') {
+            set({ activeSessionId: null, detail: null });
+            void get().refreshSessions();
+          }
+        }
       }
     },
 
@@ -516,8 +590,10 @@ export const useStore = create<ChatState>((set, get) => {
           detail: { session: created, messages: [] },
           drawerOpen: false,
           view: 'chat',
+          settingsOpen: false,
           uiAppMode: mode,
         });
+        navigate(chatPath(created.id));
       } catch (e) {
         get().showToast(`Could not create a chat: ${(e as Error).message}`, 'error');
       }
@@ -528,6 +604,32 @@ export const useStore = create<ChatState>((set, get) => {
         await deleteJson(`/api/sessions/${id}`);
       } catch (e) {
         get().showToast(`Could not delete session: ${(e as Error).message}`, 'error');
+      }
+    },
+
+    async editMessage(sessionId, messageId, content) {
+      try {
+        const res = await patchJson<{ message: StoredMessage }>(`/api/sessions/${sessionId}/messages/${encodeURIComponent(messageId)}`, { content });
+        const state = get();
+        if (state.detail && state.detail.session.id === sessionId) {
+          const messages = state.detail.messages.map((m) => (m.id === messageId ? res.message : m));
+          set({ detail: { ...state.detail, messages } });
+        }
+      } catch (e) {
+        get().showToast(`Could not edit message: ${(e as Error).message}`, 'error');
+      }
+    },
+
+    async deleteMessage(sessionId, messageId) {
+      try {
+        const res = await deleteJson<{ ok: boolean; messageIds: string[] }>(`/api/sessions/${sessionId}/messages/${encodeURIComponent(messageId)}`);
+        const state = get();
+        if (state.detail && state.detail.session.id === sessionId) {
+          const ids = new Set(res.messageIds || [messageId]);
+          set({ detail: { ...state.detail, messages: state.detail.messages.filter((m) => !ids.has(m.id)) } });
+        }
+      } catch (e) {
+        get().showToast(`Could not delete message: ${(e as Error).message}`, 'error');
       }
     },
 
@@ -643,7 +745,15 @@ export const useStore = create<ChatState>((set, get) => {
     },
 
     setView(view) {
-      set({ view, drawerOpen: false });
+      const state = get();
+      set({ view, drawerOpen: false, settingsOpen: false });
+      if (view === 'chat') {
+        navigate(chatPath(state.activeSessionId));
+      } else if (view === 'editor' || view === 'terminal' || view === 'git') {
+        navigate(`/${view}${savedViewQuery(`/${view}`)}`);
+      } else {
+        navigate('/projects');
+      }
     },
 
     setDrawerOpen(open) {
@@ -651,15 +761,31 @@ export const useStore = create<ChatState>((set, get) => {
     },
 
     openSettings(section = 'menu') {
-      set({ settingsOpen: true, settingsSection: section, drawerOpen: false });
+      const next = section || 'menu';
+      const wasOpen = get().settingsOpen;
+      set({ settingsOpen: true, settingsSection: next, drawerOpen: false });
+      navigate(settingsPath(next), { replace: wasOpen });
     },
 
     closeSettings() {
-      set({ settingsOpen: false });
+      const state = get();
+      set({ settingsOpen: false, settingsSection: 'menu' });
+      if (state.view === 'editor' || state.view === 'terminal' || state.view === 'git') {
+        navigate(`/${state.view}${savedViewQuery(`/${state.view}`)}`, { replace: true });
+      } else {
+        navigate(chatPath(state.activeSessionId), { replace: true });
+      }
     },
 
     openFileInEditor(path) {
-      set({ openFileRequest: { path, ts: Date.now() }, view: 'editor', drawerOpen: false });
+      const saved = savedViewQuery('/editor');
+      const params = new URLSearchParams(saved.startsWith('?') ? saved.slice(1) : saved);
+      const open = (params.get('open') || '').split(',').filter(Boolean);
+      if (!open.includes(path)) open.push(path);
+      params.set('open', open.join(','));
+      params.set('file', path);
+      set({ view: 'editor', drawerOpen: false, settingsOpen: false, openFileRequest: { path, ts: Date.now() } });
+      navigate(`/editor?${params.toString()}`);
     },
 
     clearOpenFileRequest() {

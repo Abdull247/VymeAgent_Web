@@ -8,6 +8,7 @@ import { TerminalScreen } from './screens/TerminalScreen';
 import { GitScreen } from './screens/GitScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { Drawer } from './components/Drawer';
+import { Sidebar } from './components/Sidebar';
 import { cn } from './lib/utils';
 
 function ToastHost() {
@@ -75,15 +76,16 @@ export default function App() {
   }, []);
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[var(--vyme-bg)] text-[var(--vyme-text)]">
-      <div className="mx-auto h-full w-full max-w-[1200px] md:border-x md:border-white/[0.04]">
+    <div className="relative flex h-full w-full overflow-hidden bg-[var(--vyme-bg)] text-[var(--vyme-text)]">
+      <Sidebar />
+      <main className="relative min-w-0 flex-1 overflow-hidden">
         {view === 'editor' && <EditorScreen />}
         {view === 'terminal' && <TerminalScreen />}
         {view === 'git' && <GitScreen />}
         {(view === 'chat' || view === 'projects') && <ChatScreen />}
-      </div>
+        <SettingsScreen />
+      </main>
       <Drawer />
-      <SettingsScreen />
       <ToastHost />
       <OfflineBanner />
     </div>

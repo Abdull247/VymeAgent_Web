@@ -15,6 +15,18 @@ export function formatDuration(ms: number | null | undefined): string {
   return `${m}m ${s}s`;
 }
 
+/** Same format as the mobile app: 12s, 2:05, 1:02:05. */
+export function formatTaskDuration(ms: number): string {
+  const totalSeconds = Math.max(1, Math.round(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const paddedSeconds = String(seconds).padStart(2, '0');
+  if (hours > 0) return `${hours}:${String(minutes).padStart(2, '0')}:${paddedSeconds}`;
+  if (minutes > 0) return `${minutes}:${paddedSeconds}`;
+  return `${seconds}s`;
+}
+
 export function formatTokenCount(n: number): string {
   if (!Number.isFinite(n)) return '0';
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;

@@ -36,6 +36,8 @@ import {
   loadUsage,
   patchSession,
   persistSession,
+  touchSession,
+  updateMessage,
 } from './sessions.js';
 import {
   abortAllRuns,
@@ -263,6 +265,43 @@ app.delete('/api/sessions/:id', (req, res) => {
   deleteSession(id);
   broadcast({ type: 'session_deleted', sessionId: id });
   res.json({ ok: true });
+});
+
+app.patch('/api/sessions/:id/messages/:messageId', (req, res) => {
+  const sessionId = req.params.id;
+  const messageId = req.params.messageId;
+  const detail = getSessionDetail(sessionId);
+  if (!detail) return res.status(404).json({ error: 'Session not found' });
+  const existing = detail.messages.find((m) => m.id === messageId);
+  if (!existing) return res.status(404).json({ error: 'Message not found' });
+  const content = typeof req.body?.content === 'string' ? req.body.content : null;
+  if (content === null) return res.status(400).json({ error: 'content is required' });
+  const updated = updateMessage(sessionId, messageId, { content });
+  if (!updated) return res.status(404).json({ error: 'Message not found' });
+  touchSession(sessionId);
+  persistSession(sessionId);
+  broadcast({ type: 'message_updated', sessionId, message: updated });
+  broadcast({ type: 'session_updated', session: detail.session });
+  res.json({ message: updated });
+});
+
+app.delete('/api/sessions/:id/messages/:messageId', (req, res) => {
+  const sessionId = req.params.id;
+  const messageId = req.params.messageId;
+  const detail = getSessionDetail(sessionId);
+  if (!detail) return res.status(404).json({ error: 'Session not found' });
+  const idx = detail.messages.findIndex((m) => m.id === messageId);
+  if (idx < 0) return res.status(404).json({ error: 'Message not found' });
+  const target = detail.messages[idx];
+  // Deleting a user message removes it and everything after it, the same as the mobile app.
+  const removed = target.role === 'user' ? detail.messages.slice(idx) : [target];
+  const removedIds = new Set(removed.map((m) => m.id));
+  detail.messages = detail.messages.filter((m) => !removedIds.has(m.id));
+  touchSession(sessionId);
+  persistSession(sessionId);
+  broadcast({ type: 'messages_deleted', sessionId, messageIds: [...removedIds] });
+  broadcast({ type: 'session_updated', session: detail.session });
+  res.json({ ok: true, messageIds: [...removedIds] });
 });
 
 app.post('/api/sessions/:id/compact', async (req, res) => {

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../store';
 import { getJson, putJson } from '../lib/api';
+import { updateQuery } from '../lib/router';
 import { cn, baseName } from '../lib/utils';
 import { Markdown } from '../components/Markdown';
 import { ConfirmDialog, Spinner } from '../components/ui';
@@ -171,6 +172,43 @@ export function EditorScreen() {
     [],
   );
 
+  // Restore open tabs, active file and layout from the URL once, so a reload keeps the editor state.
+  const restoredRef = useRef(false);
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const openList = (params.get('open') || '').split(',').filter(Boolean);
+    const file = params.get('file') || '';
+    const treeParam = params.get('tree');
+    const dirs = (params.get('dirs') || '').split(',').filter(Boolean);
+    if (treeParam === '0' || treeParam === '1') setShowTree(treeParam === '1');
+    if (dirs.length) setExpanded(new Set(dirs));
+    setPreview(params.get('preview') === '1');
+    void (async () => {
+      for (const path of openList) await openFile(path);
+      if (file) await openFile(file);
+      setRestored(true);
+    })();
+  }, [openFile]);
+
+  // Keep the URL in sync with the editor state.
+  const openPaths = files.map((f) => f.path).join(',');
+  const expandedKey = useMemo(() => Array.from(expanded).join(','), [expanded]);
+  const defaultShowTreeRef = useRef(showTree);
+  useEffect(() => {
+    if (!restored) return;
+    updateQuery({
+      open: openPaths || null,
+      file: activePath || null,
+      preview: preview ? '1' : null,
+      // Only store an explicit tree choice, so the screen-width default keeps working.
+      tree: showTree === defaultShowTreeRef.current ? null : showTree ? '1' : '0',
+      dirs: expandedKey || null,
+    });
+  }, [restored, openPaths, activePath, preview, showTree, expandedKey]);
+
   // Open file requests from other screens (e.g. project files sheet).
   useEffect(() => {
     if (!openFileRequest) return;
@@ -254,7 +292,7 @@ export function EditorScreen() {
     <div className="flex h-full flex-col overflow-hidden bg-[var(--vyme-bg)]">
       {/* Toolbar (VSCode-like) */}
       <header className="flex h-11 shrink-0 items-center gap-0.5 border-b border-[var(--vyme-border)] bg-[var(--vyme-surface)] px-1.5">
-        <ToolbarBtn label="Menu" onClick={() => setDrawerOpen(true)}>
+        <ToolbarBtn label="Menu" className="md:hidden" onClick={() => setDrawerOpen(true)}>
           <Menu size={18} />
         </ToolbarBtn>
         <ToolbarBtn label={showTree ? 'Hide explorer' : 'Show explorer'} onClick={() => setShowTree((v) => !v)} active={showTree}>
@@ -535,12 +573,14 @@ function ToolbarBtn({
   children,
   disabled,
   active,
+  className,
 }: {
   label: string;
   onClick: () => void;
   children: React.ReactNode;
   disabled?: boolean;
   active?: boolean;
+  className?: string;
 }) {
   return (
     <button
@@ -552,6 +592,7 @@ function ToolbarBtn({
       className={cn(
         'flex h-8 w-8 items-center justify-center rounded-md transition-colors hover:bg-white/10 disabled:opacity-30',
         active ? 'text-[var(--vyme-text)]' : 'text-[var(--vyme-text-2)]',
+        className,
       )}
     >
       {children}

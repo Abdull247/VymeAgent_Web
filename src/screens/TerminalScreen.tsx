@@ -5,6 +5,7 @@ import { Menu, Plus, Trash2, X } from 'lucide-react';
 import { useStore } from '../store';
 import { onWsEvent, sendWs } from '../lib/ws';
 import { TERMINAL_THEMES, terminalThemeLabel } from '../lib/themes';
+import { updateQuery } from '../lib/router';
 import { cn } from '../lib/utils';
 import { IconButton } from '../components/ui';
 
@@ -20,6 +21,13 @@ function newTab(): TabDef {
   return { id: `web_${Date.now().toString(36)}_${tabCounter}`, name: `Terminal ${tabCounter}` };
 }
 
+/** Tab count from the URL, so a reload brings the same tabs back. */
+function initialTabs(): TabDef[] {
+  const raw = Number(new URLSearchParams(window.location.search).get('tabs') || '1');
+  const count = Number.isFinite(raw) ? Math.min(8, Math.max(1, Math.floor(raw))) : 1;
+  return Array.from({ length: count }, () => newTab());
+}
+
 export function TerminalScreen() {
   const setDrawerOpen = useStore((s) => s.setDrawerOpen);
   const setView = useStore((s) => s.setView);
@@ -27,8 +35,24 @@ export function TerminalScreen() {
   const workspace = useStore((s) => s.health?.workspace);
   const theme = useMemo(() => TERMINAL_THEMES[themeId] || TERMINAL_THEMES.termius_dark, [themeId]);
 
-  const [tabs, setTabs] = useState<TabDef[]>(() => [newTab()]);
-  const [activeId, setActiveId] = useState<string>(() => tabs[0]?.id || '');
+  const [tabs, setTabs] = useState<TabDef[]>(() => initialTabs());
+  const [activeId, setActiveId] = useState<string>('');
+
+  // Pick the saved active tab once the tabs exist.
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    const raw = Number(new URLSearchParams(window.location.search).get('active') || '0');
+    const idx = Number.isFinite(raw) ? Math.min(tabs.length - 1, Math.max(0, Math.floor(raw))) : 0;
+    setActiveId(tabs[idx]?.id || '');
+  }, [tabs]);
+
+  // Keep the tab count and the active tab in the URL.
+  useEffect(() => {
+    const idx = tabs.findIndex((t) => t.id === activeId);
+    updateQuery({ tabs: tabs.length > 1 ? String(tabs.length) : null, active: idx > 0 ? String(idx) : null });
+  }, [tabs, activeId]);
 
   const addTab = () => {
     const t = newTab();
@@ -57,7 +81,7 @@ export function TerminalScreen() {
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[#111111]">
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-[var(--vyme-border)] bg-[var(--vyme-surface)] px-1.5">
-        <IconButton label="Menu" onClick={() => setDrawerOpen(true)}>
+        <IconButton label="Menu" className="md:hidden" onClick={() => setDrawerOpen(true)}>
           <Menu size={19} />
         </IconButton>
         <div className="min-w-0 flex-1 px-1">

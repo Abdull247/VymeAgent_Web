@@ -9,6 +9,7 @@ import { ProjectFilesSheet } from '../components/ProjectFilesSheet';
 import { PermissionPanel, PlanApprovalPanel, QuestionPanel, TodoBar } from '../components/Panels';
 import { ConfirmDialog, Sheet, IconButton } from '../components/ui';
 import { getJson } from '../lib/api';
+import { useQueryFlag } from '../lib/router';
 import { cn } from '../lib/utils';
 
 export function ChatScreen() {
@@ -33,8 +34,8 @@ export function ChatScreen() {
   const deleteSession = useStore((s) => s.deleteSession);
   const showToast = useStore((s) => s.showToast);
 
-  const [modelOpen, setModelOpen] = useState(false);
-  const [filesOpen, setFilesOpen] = useState(false);
+  const [modelOpen, setModelOpen] = useQueryFlag('model');
+  const [filesOpen, setFilesOpen] = useQueryFlag('files');
   const [menuOpen, setMenuOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameText, setRenameText] = useState('');
@@ -130,7 +131,7 @@ export function ChatScreen() {
     <div className="relative flex h-full flex-col overflow-hidden bg-[var(--vyme-bg)]">
       {/* Header: sits in normal flow above the messages, so nothing scrolls under it. */}
       <header className="relative z-20 flex h-14 shrink-0 items-center gap-1 bg-[var(--vyme-bg)] px-2">
-          <IconButton label="Menu" onClick={() => setDrawerOpen(true)}>
+          <IconButton label="Menu" className="md:hidden" onClick={() => setDrawerOpen(true)}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
               <line x1="4" y1="9" x2="20" y2="9" />
               <line x1="4" y1="15" x2="15" y2="15" />
@@ -139,7 +140,7 @@ export function ChatScreen() {
           <h1 className="min-w-0 flex-1 truncate px-1 text-center font-serif-app text-[17px] font-medium text-[var(--vyme-text)]">
             {session.title || 'New Chat'}
           </h1>
-          <IconButton label="New Chat" onClick={() => void newSession()}>
+          <IconButton label="New Chat" className="md:hidden" onClick={() => void newSession()}>
             <SquarePen size={19} strokeWidth={1.8} />
           </IconButton>
           <div className="relative" ref={menuRef}>

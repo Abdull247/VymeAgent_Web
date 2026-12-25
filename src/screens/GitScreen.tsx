@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -13,6 +13,7 @@ import {
   Send,
 } from 'lucide-react';
 import { useStore } from '../store';
+import { updateQuery } from '../lib/router';
 import { getJson, postJson } from '../lib/api';
 import { ConfirmDialog, IconButton, Sheet, Spinner } from '../components/ui';
 import { cn, timeAgo } from '../lib/utils';
@@ -106,7 +107,7 @@ export function GitScreen() {
     if (tab === 'history') void loadHistory();
   }, [tab, loadHistory]);
 
-  const openDiff = async (file: string) => {
+  const openDiff = useCallback(async (file: string) => {
     setDiffFile(file);
     setDiffText('');
     setDiffLoading(true);
@@ -118,7 +119,30 @@ export function GitScreen() {
     } finally {
       setDiffLoading(false);
     }
-  };
+  }, []);
+
+  // Restore the tab, diff sheet and branch sheet from the URL, then keep the URL in sync.
+  const restoredRef = useRef(false);
+  const [restored, setRestored] = useState(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('tab') === 'history') setTab('history');
+    if (params.get('branches') === '1') setBranchSheet(true);
+    const diff = params.get('diff');
+    if (diff) void openDiff(diff);
+    setRestored(true);
+  }, [openDiff]);
+
+  useEffect(() => {
+    if (!restored) return;
+    updateQuery({
+      tab: tab === 'history' ? 'history' : null,
+      diff: diffFile || null,
+      branches: branchSheet ? '1' : null,
+    });
+  }, [restored, tab, diffFile, branchSheet]);
 
   const commit = async () => {
     if (!message.trim()) {
@@ -158,7 +182,7 @@ export function GitScreen() {
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[var(--vyme-bg)]">
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-[var(--vyme-border)] bg-[var(--vyme-surface)] px-1.5">
-        <IconButton label="Menu" onClick={() => setDrawerOpen(true)}>
+        <IconButton label="Menu" className="md:hidden" onClick={() => setDrawerOpen(true)}>
           <Menu size={19} />
         </IconButton>
         <div className="min-w-0 flex-1 px-1">

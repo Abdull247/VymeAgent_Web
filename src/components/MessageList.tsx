@@ -5,12 +5,16 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
   Construction,
+  Database,
   Layers,
   MoreHorizontal,
+  Pencil,
   Square,
   StopCircle,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -25,8 +29,9 @@ import type {
 } from '@shared/types';
 import { Markdown } from './Markdown';
 import { ToolRow, toolRunningLabel } from './ToolRow';
-import { cn, clockTime, formatDuration, formatTokenCount } from '../lib/utils';
-import { Collapse } from './ui';
+import { cn, clockTime, formatDuration, formatTaskDuration, formatTokenCount } from '../lib/utils';
+import { Collapse, ConfirmDialog, Sheet } from './ui';
+import { useStore } from '../store';
 
 interface Turn {
   key: string;
@@ -75,22 +80,149 @@ function TypingDots({ className }: { className?: string }) {
   );
 }
 
-function CopyIconButton({ text, className }: { text: string; className?: string }) {
+interface TurnMeta {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+  anchor?: AssistantMessage;
+}
+
+function getTurnMeta(turn: Turn): TurnMeta {
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cachedInputTokens = 0;
+  let anchor: AssistantMessage | undefined;
+  for (const m of turn.items) {
+    if (m.role !== 'assistant') continue;
+    inputTokens += m.inputTokens || 0;
+    outputTokens += m.outputTokens || 0;
+    cachedInputTokens += m.cachedInputTokens || 0;
+    if (m.content && m.content.trim()) anchor = m;
+  }
+  return { inputTokens, outputTokens, cachedInputTokens, anchor };
+}
+
+/** Meta row under the model reply: tokens, cache hit, duration, Copy and More options (same as the mobile app). */
+function AssistantMetaRow({
+  message,
+  meta,
+  durationMs,
+  showActions,
+  onEdit,
+  onDelete,
+}: {
+  message: AssistantMessage;
+  meta: TurnMeta;
+  durationMs?: number;
+  showActions?: boolean;
+  onEdit?: (message: AssistantMessage) => void;
+  onDelete?: (message: AssistantMessage) => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [menuOpen]);
+
+  const tokenStats = meta.inputTokens > 0 || meta.outputTokens > 0 ? `↑${formatTokenCount(meta.inputTokens)} ↓${formatTokenCount(meta.outputTokens)}` : null;
+  const cacheRate =
+    meta.inputTokens > 0 && meta.cachedInputTokens > 0 ? `${Math.min(100, Math.round((meta.cachedInputTokens * 100) / meta.inputTokens))}%` : null;
+  const durationText = durationMs != null && durationMs > 0 ? formatTaskDuration(durationMs) : null;
+  const hasMeta = Boolean(tokenStats || cacheRate || durationText);
+  if (!hasMeta && !showActions) return null;
+
+  const copyText = () => {
+    navigator.clipboard?.writeText(message.content).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+      setMenuOpen(false);
+    });
+  };
+
   return (
-    <button
-      type="button"
-      aria-label="Copy"
-      onClick={() => {
-        navigator.clipboard?.writeText(text).then(() => {
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
-        });
-      }}
-      className={cn('flex h-6 w-6 items-center justify-center rounded-md text-[var(--vyme-muted)] hover:bg-white/10 hover:text-white', className)}
-    >
-      {copied ? <Check size={13} /> : <Copy size={13} />}
-    </button>
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-4 pt-1 pb-0.5 font-mono-app text-[11px] text-[var(--vyme-muted)]">
+      {tokenStats && <span>{tokenStats}</span>}
+      {cacheRate && (
+        <span className="flex items-center gap-1" title={`Cache hit rate ${cacheRate}`}>
+          <Database size={11} />
+          {cacheRate}
+        </span>
+      )}
+      {durationText && (
+        <span className="flex items-center gap-1" title={`Task duration ${durationText}`}>
+          <Clock size={11} />
+          {durationText}
+        </span>
+      )}
+      {showActions && message.content && (
+        <button
+          type="button"
+          aria-label="Copy"
+          title="Copy"
+          onClick={copyText}
+          className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--vyme-muted)] transition hover:bg-white/10 hover:text-[var(--vyme-text)]"
+        >
+          {copied ? <Check size={13} /> : <Copy size={13} />}
+        </button>
+      )}
+      {showActions && (
+        <div className="relative" ref={menuRef}>
+          <button
+            type="button"
+            aria-label="More options"
+            title="More options"
+            onClick={() => setMenuOpen((v) => !v)}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--vyme-muted)] transition hover:bg-white/10 hover:text-[var(--vyme-text)]"
+          >
+            <MoreHorizontal size={14} />
+          </button>
+          {menuOpen && (
+            <div className="absolute bottom-[calc(100%+4px)] left-0 z-30 w-[176px] overflow-hidden rounded-[12px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] py-1 shadow-2xl animate-pop">
+              {onEdit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onEdit(message);
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left font-sans-app text-[14px] text-[var(--vyme-text)] transition hover:bg-white/[0.06]"
+                >
+                  <Pencil size={14} /> Edit message
+                </button>
+              )}
+              {message.content && (
+                <button
+                  type="button"
+                  onClick={copyText}
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left font-sans-app text-[14px] text-[var(--vyme-text)] transition hover:bg-white/[0.06]"
+                >
+                  <Copy size={14} /> Copy text
+                </button>
+              )}
+              {onDelete && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onDelete(message);
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left font-sans-app text-[14px] text-[#f87171] transition hover:bg-[#f87171]/10"
+                >
+                  <Trash2 size={14} /> Delete message
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -360,6 +492,16 @@ export const MessageList = memo(function MessageList({
   const now = useNow(running);
   const lastTurn = turns[turns.length - 1];
   const isChat = session.appMode === 'CHAT';
+  const editMessage = useStore((s) => s.editMessage);
+  const deleteMessage = useStore((s) => s.deleteMessage);
+  const [editTarget, setEditTarget] = useState<AssistantMessage | null>(null);
+  const [editText, setEditText] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<AssistantMessage | null>(null);
+
+  const openEdit = (message: AssistantMessage) => {
+    setEditText(message.content);
+    setEditTarget(message);
+  };
 
   // Reset manual turn overrides for a fresh turn list length change is handled by keys.
   const streamingActive = Boolean(streaming);
@@ -370,7 +512,10 @@ export const MessageList = memo(function MessageList({
       {turns.map((turn, turnIndex) => {
         const isLast = turnIndex === turns.length - 1;
         const turnRunning = running && isLast;
+        const turnFinished = !isLast || !running;
         const duration = Math.max(0, (turnRunning ? now : turn.endAt) - turn.startAt);
+        const meta = getTurnMeta(turn);
+        const anchorId = meta.anchor?.id;
         const hasAssistantWork = turn.items.length > 0;
         const manual = overrides[turn.key];
         const expanded = isChat || !hasAssistantWork ? true : manual ?? turnRunning;
@@ -426,17 +571,8 @@ export const MessageList = memo(function MessageList({
                       }
                       if (m.content) {
                         nodes.push(
-                          <div key={`${m.id}_text`} className="group relative px-4 pt-1 pb-0">
+                          <div key={`${m.id}_text`} className="px-4 pt-1 pb-0">
                             <Markdown content={m.content} />
-                            {/* Overlay actions: do not reserve height, so the text sits close to the next tool row. */}
-                            <div className="pointer-events-none absolute right-4 top-1 flex items-center gap-1 rounded-full bg-[var(--vyme-bg)]/85 pl-1 opacity-0 backdrop-blur-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
-                              <CopyIconButton text={m.content} />
-                              {m.inputTokens || m.outputTokens ? (
-                                <span className="pr-1 font-mono-app text-[11px] text-[var(--vyme-muted)]">
-                                  ↑{formatTokenCount(m.inputTokens || 0)} ↓{formatTokenCount(m.outputTokens || 0)}
-                                </span>
-                              ) : null}
-                            </div>
                           </div>,
                         );
                       }
@@ -448,6 +584,19 @@ export const MessageList = memo(function MessageList({
                           <div key={`${m.id}_aborted`} className="flex items-center gap-2 px-4 py-1 font-interface text-[13px] text-[var(--vyme-muted)]">
                             <StopCircle size={14} /> Stopped
                           </div>,
+                        );
+                      }
+                      if (m.id === anchorId && turnFinished && meta.anchor) {
+                        nodes.push(
+                          <AssistantMetaRow
+                            key={`${m.id}_meta`}
+                            message={meta.anchor}
+                            meta={meta}
+                            durationMs={duration}
+                            showActions
+                            onEdit={openEdit}
+                            onDelete={setDeleteTarget}
+                          />,
                         );
                       }
                       if (!m.content && !m.reasoning && !m.error && !m.toolCalls?.length && !m.aborted) {
@@ -471,6 +620,16 @@ export const MessageList = memo(function MessageList({
                       </div>
                     )}
                     {finalAssistant.error && <ErrorBubble message={finalAssistant.error} />}
+                    {turnFinished && meta.anchor && (
+                      <AssistantMetaRow
+                        message={meta.anchor}
+                        meta={meta}
+                        durationMs={duration}
+                        showActions
+                        onEdit={openEdit}
+                        onDelete={setDeleteTarget}
+                      />
+                    )}
                   </>
                 )}
                 {!finalAssistant && hasAssistantWork && (
@@ -567,6 +726,49 @@ export const MessageList = memo(function MessageList({
         </div>
       )}
       <div className="h-2" />
+
+      <Sheet
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title="Edit message"
+        footer={
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setEditTarget(null)} className="rounded-full px-4 py-2 text-[14px] text-[var(--vyme-text-2)] hover:bg-white/8">
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (editTarget) void editMessage(session.id, editTarget.id, editText);
+                setEditTarget(null);
+              }}
+              className="rounded-full bg-white px-4 py-2 text-[14px] font-medium text-black hover:bg-white/90"
+            >
+              Save
+            </button>
+          </div>
+        }
+      >
+        <textarea
+          autoFocus
+          value={editText}
+          onChange={(e) => setEditText(e.target.value)}
+          spellCheck={false}
+          className="h-[42vh] w-full resize-y rounded-[14px] border border-[var(--vyme-border)] bg-white/[0.04] px-3.5 py-3 font-sans-app text-[15px] leading-relaxed text-[var(--vyme-text)] outline-none placeholder:text-[var(--vyme-subtle)] focus:border-white/30"
+        />
+      </Sheet>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete message"
+        message="Delete this reply? This cannot be undone."
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          if (target) void deleteMessage(session.id, target.id);
+        }}
+      />
     </div>
   );
 });

@@ -366,6 +366,8 @@ export type ServerEvent =
   | { type: 'session_updated'; session: ChatSession }
   | { type: 'session_deleted'; sessionId: string }
   | { type: 'message_added'; sessionId: string; message: StoredMessage }
+  | { type: 'message_updated'; sessionId: string; message: StoredMessage }
+  | { type: 'messages_deleted'; sessionId: string; messageIds: string[] }
   | { type: 'agent_start'; sessionId: string; turnId: string }
   | { type: 'assistant_stream'; state: StreamState }
   | { type: 'agent_done'; sessionId: string; turnId: string; durationMs: number; aborted?: boolean; error?: string }

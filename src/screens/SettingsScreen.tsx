@@ -139,7 +139,7 @@ export function SettingsScreen(_props: SettingsScreenProps) {
   ];
 
   return (
-    <div ref={scrollRef} className="fixed inset-0 z-40 overflow-y-auto overscroll-contain bg-[var(--vyme-bg)]">
+    <div ref={scrollRef} className="absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-[var(--vyme-bg)]">
       <div className="mx-auto min-h-full w-full max-w-[680px] px-4 pt-3 pb-16">
         {/* Top bar */}
         <div className="flex items-center gap-1">
