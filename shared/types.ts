@@ -59,6 +59,18 @@ export interface ServerSettings {
   open: boolean;
 }
 
+/** Classes of shell commands that the command guard checks. */
+export type CommandGuardClass = 'simple' | 'heavy' | 'destructive';
+
+export interface CommandGuardSettings {
+  /** Ask before simple commands. Off by default. */
+  simple: boolean;
+  /** Ask before commands that install, build, download or create many files. */
+  heavy: boolean;
+  /** Ask before commands that delete or overwrite data. */
+  destructive: boolean;
+}
+
 export interface VymeConfig {
   server?: ServerSettings;
   providers: ProviderConfig[];
@@ -75,6 +87,7 @@ export interface VymeConfig {
   permissions: {
     allow: string[];
     deny: string[];
+    commandGuard: CommandGuardSettings;
   };
   customPrompts?: Record<string, string>;
   github?: {
@@ -218,6 +231,8 @@ export interface PermissionRequest {
   rememberable: boolean;
   rememberDisabledReason?: string;
   reviewNote?: string;
+  /** Set for shell commands: which command guard class sent the request. */
+  guardClass?: CommandGuardClass;
 }
 
 export interface QuestionOption {

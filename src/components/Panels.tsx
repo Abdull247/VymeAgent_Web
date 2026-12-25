@@ -12,6 +12,13 @@ import {
 } from 'lucide-react';
 import type { PermissionRequest, PlanApprovalRequest, QuestionRequest, TodoItem } from '@shared/types';
 import { cn } from '../lib/utils';
+import { RippleButton } from './ui';
+
+const GUARD_LABEL: Record<string, string> = {
+  destructive: 'Destructive',
+  heavy: 'Large',
+  simple: 'Simple',
+};
 
 export function PermissionPanel({ request, onChoice }: { request: PermissionRequest; onChoice: (choice: 'once' | 'always' | 'reject') => void }) {
   const [expanded, setExpanded] = useState(true);
@@ -19,8 +26,8 @@ export function PermissionPanel({ request, onChoice }: { request: PermissionRequ
   const rest = (request.details || '').split('\n').filter((l) => l.length > 0);
 
   return (
-    <div className="mx-4 mb-2 rounded-[14px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] shadow-lg animate-fade-up">
-      <button type="button" onClick={() => setExpanded(!expanded)} className="flex w-full items-start gap-3 px-3.5 pt-3 text-left">
+    <div className="mx-4 mb-2 flex max-h-[min(62vh,430px)] flex-col overflow-hidden rounded-[14px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] shadow-lg animate-fade-up">
+      <button type="button" onClick={() => setExpanded(!expanded)} className="flex w-full shrink-0 items-start gap-3 px-3.5 pt-3 text-left">
         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-[var(--vyme-text)]">
           <Shield size={15} />
         </span>
@@ -28,6 +35,16 @@ export function PermissionPanel({ request, onChoice }: { request: PermissionRequ
           <span className="flex flex-wrap items-center gap-2">
             <span className="font-serif-app text-[16px] font-semibold text-[var(--vyme-text)]">{request.title}</span>
             <span className="rounded-[5px] bg-white/[0.08] px-1.5 py-0.5 font-mono-app text-[11px] text-[var(--vyme-text-2)]">{request.toolName}</span>
+            {request.guardClass && (
+              <span
+                className={cn(
+                  'rounded-[5px] px-1.5 py-0.5 font-interface text-[11px]',
+                  request.guardClass === 'destructive' ? 'bg-[#f87171]/15 text-[#fca5a5]' : 'bg-[#fbbf24]/15 text-[#fcd34d]',
+                )}
+              >
+                {GUARD_LABEL[request.guardClass] || request.guardClass}
+              </span>
+            )}
           </span>
           {request.sessionTitle && (
             <span className="mt-0.5 block truncate font-interface text-[12.5px] text-[var(--vyme-muted)]">Session {request.sessionTitle}</span>
@@ -37,7 +54,7 @@ export function PermissionPanel({ request, onChoice }: { request: PermissionRequ
       </button>
 
       {expanded && (
-        <div className="px-3.5 pt-2.5">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-2.5">
           <div className="rounded-[10px] bg-white/[0.045] px-3 py-2.5">
             <div className="font-sans-app text-[16px] leading-snug break-words text-[var(--vyme-text)]">{primary}</div>
             {rest.length > 0 && (
@@ -61,30 +78,27 @@ export function PermissionPanel({ request, onChoice }: { request: PermissionRequ
         </div>
       )}
 
-      <div className="flex items-center gap-2 px-3.5 pt-3 pb-3.5">
-        <button
-          type="button"
+      <div className="flex shrink-0 items-center gap-2 border-t border-[var(--vyme-border)]/70 px-3 py-1.5">
+        <RippleButton
           onClick={() => onChoice('reject')}
-          className="flex-1 rounded-[10px] border border-[#f87171]/35 bg-[#f87171]/15 px-3 py-2.5 text-[15px] font-interface text-[#f87171] transition hover:bg-[#f87171]/25"
+          className="h-8 flex-1 rounded-[9px] border border-[#f87171]/35 bg-[#f87171]/15 text-[13.5px] font-interface text-[#f87171] transition-colors hover:bg-[#f87171]/25"
         >
           Deny
-        </button>
-        <button
-          type="button"
+        </RippleButton>
+        <RippleButton
           disabled={!request.rememberable}
-          title={request.rememberable ? undefined : request.rememberDisabledReason}
+          title={request.rememberable ? 'Remember this command for this project' : request.rememberDisabledReason}
           onClick={() => onChoice('always')}
-          className="flex-1 rounded-[10px] border border-[var(--vyme-border)] bg-white/[0.05] px-3 py-2.5 text-[15px] font-interface text-[var(--vyme-text)] transition hover:bg-white/10 disabled:opacity-35"
+          className="h-8 flex-1 rounded-[9px] border border-[var(--vyme-border)] bg-white/[0.05] text-[13.5px] font-interface text-[var(--vyme-text)] transition-colors hover:bg-white/10 disabled:opacity-35"
         >
           Always
-        </button>
-        <button
-          type="button"
+        </RippleButton>
+        <RippleButton
           onClick={() => onChoice('once')}
-          className="flex-1 rounded-[10px] bg-[#5fd97a] px-3 py-2.5 text-[15px] font-interface font-medium text-[#0c1f12] transition hover:bg-[#6ee689]"
+          className="h-8 flex-1 rounded-[9px] bg-[#5fd97a] text-[13.5px] font-interface font-medium text-[#0c1f12] transition-colors hover:bg-[#6ee689]"
         >
           Allow
-        </button>
+        </RippleButton>
       </div>
     </div>
   );

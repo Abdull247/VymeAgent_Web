@@ -18,6 +18,7 @@ import type {
   VymeConfig,
 } from '../shared/types.js';
 import { findAgentDefinition } from './agents.js';
+import { classifyCommand, commandNeedsAsk, commandOfToolCall } from './command-guard.js';
 import { takeSessionNotifications, wakeSessionIfNotified } from './subagents.js';
 import {
   effectiveKeys,
@@ -622,6 +623,13 @@ async function executeToolBatch(
       continue;
     }
     let needsAsk = tool.permission === 'ask' && !isAlwaysAllowed(config, call.name, args);
+    const guardCommand = needsAsk ? commandOfToolCall(call.name, args) : null;
+    const guardClass = guardCommand ? classifyCommand(guardCommand) : undefined;
+    // The command guard lets simple commands run without a card. An "Always" rule (a user
+    // allow rule for this tool or command) still wins, because it was checked just above.
+    if (needsAsk && guardCommand && guardClass) {
+      needsAsk = commandNeedsAsk(guardCommand, config.permissions.commandGuard);
+    }
     if (call.name === 'sendFile' || call.name === 'websearch' || call.name === 'webfetch' || call.name === 'viewImage' || call.name === 'github') needsAsk = false;
     const callAction = String(args.action ?? '').toLowerCase();
     if (call.name === 'task' && (callAction === 'read' || callAction === 'list')) needsAsk = false;
@@ -638,6 +646,7 @@ async function executeToolBatch(
       toolCallId: call.id,
       toolName: call.name,
       ...perm,
+      ...(guardClass ? { guardClass } : {}),
     };
     emit({ type: 'permission_request', request });
     const choice = await waitForPermission(call.id, signal);

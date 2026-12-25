@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { X, Cloud } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { ModelLogo, providerBrandKey } from './ModelLogo';
@@ -37,6 +37,51 @@ export function Toggle({
           checked ? `${shift} bg-[var(--vyme-bg)]` : 'translate-x-0 bg-[var(--vyme-muted)]',
         )}
       />
+    </button>
+  );
+}
+
+/** Button with a small click ripple. Colors come from the text color (currentColor). */
+export function RippleButton({
+  children,
+  onClick,
+  className,
+  disabled,
+  title,
+  ariaLabel,
+}: {
+  children: ReactNode;
+  onClick?: () => void;
+  className?: string;
+  disabled?: boolean;
+  title?: string;
+  ariaLabel?: string;
+}) {
+  const [drops, setDrops] = useState<{ id: number; x: number; y: number; size: number }[]>([]);
+
+  const startRipple = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (disabled) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const size = Math.max(rect.width, rect.height) * 2.2;
+    const id = Date.now() + Math.random();
+    setDrops((prev) => [...prev, { id, x: e.clientX - rect.left - size / 2, y: e.clientY - rect.top - size / 2, size }]);
+    window.setTimeout(() => setDrops((prev) => prev.filter((d) => d.id !== id)), 520);
+  };
+
+  return (
+    <button
+      type="button"
+      aria-label={ariaLabel}
+      title={title}
+      disabled={disabled}
+      onPointerDown={startRipple}
+      onClick={onClick}
+      className={cn('relative overflow-hidden', className)}
+    >
+      {drops.map((d) => (
+        <span key={d.id} className="ripple-dot" style={{ left: d.x, top: d.y, width: d.size, height: d.size }} />
+      ))}
+      <span className="relative z-[1] flex items-center justify-center gap-1.5">{children}</span>
     </button>
   );
 }

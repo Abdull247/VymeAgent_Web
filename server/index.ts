@@ -936,8 +936,8 @@ if (fs.existsSync(path.join(WEB_DIST, 'index.html'))) {
   app.get(/^\/(?!api|ws).*/, (_req, res) => {
     res.sendFile(path.join(WEB_DIST, 'index.html'));
   });
-} else {
-  console.log('No web build found. Run the dev server (npm run dev) or build the app (npm run build).');
+} else if (process.env.NODE_ENV === 'production') {
+  console.log('No web build found. Run npm run build, then start the server again.');
 }
 
 server.on('error', (error: NodeJS.ErrnoException) => {

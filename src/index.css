@@ -266,6 +266,24 @@ body {
 .animate-fade-up {
   animation: vyme-fade-up 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
+@keyframes vyme-ripple {
+  from {
+    opacity: 1;
+    transform: scale(0);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+.ripple-dot {
+  position: absolute;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.4);
+  pointer-events: none;
+  animation: vyme-ripple 0.52s ease-out forwards;
+}
+
 @keyframes vyme-fade-in {
   from {
     opacity: 0;

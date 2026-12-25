@@ -16,6 +16,7 @@ import {
   PieChart,
   RefreshCw,
   Save,
+  ShieldCheck,
   SlidersHorizontal,
   Terminal as TerminalIcon,
   Upload,
@@ -32,6 +33,7 @@ import { SkillsSection } from './settings/SkillsSection';
 import { SubAgentsSection } from './settings/SubAgentsSection';
 import { McpSection } from './settings/McpSection';
 import { GitHubSection } from './settings/GitHubSection';
+import { CommandGuardSection } from './settings/CommandGuardSection';
 import {
   THEME_MODE_LABELS,
   THEME_PRESETS,
@@ -126,6 +128,7 @@ export function SettingsScreen(_props: SettingsScreenProps) {
       { id: 'tools', label: 'Available Tools', icon: <Wrench size={21} strokeWidth={1.7} /> },
     ],
     [
+      { id: 'commandGuard', label: 'Command Guard', icon: <ShieldCheck size={21} strokeWidth={1.7} /> },
       { id: 'permissions', label: 'Permissions', icon: <Lock size={21} strokeWidth={1.7} /> },
       { id: 'github', label: 'GitHub', icon: <Github size={21} strokeWidth={1.7} /> },
     ],
@@ -202,6 +205,8 @@ export function SettingsScreen(_props: SettingsScreenProps) {
 
         {section === 'github' && config && <GitHubSection config={config} />}
 
+        {section === 'commandGuard' && config && <CommandGuardSection config={config} />}
+
         {section === 'permissions' && config && (
           <PermissionsSection config={config} />
         )}
@@ -235,6 +240,7 @@ export function SettingsScreen(_props: SettingsScreenProps) {
         {section === 'about' && <AboutSection />}
 
         {section === 'permissions' && !config && <LoadingBlock />}
+        {section === 'commandGuard' && !config && <LoadingBlock />}
 
         {section === 'providers' && !config && <LoadingBlock />}
         </div>
@@ -869,7 +875,7 @@ function PermissionsSection({ config }: { config: VymeConfig }) {
     <div>
       <SectionTitle
         title="Permissions"
-        subtitle='Tool permission rules. "Always" choices from the confirmation card add allow rules here; deny rules block matching calls immediately.'
+        subtitle='Tool permission rules. "Always" choices from the confirmation card add allow rules here; deny rules block matching calls immediately. Use Command Guard to choose which shell command classes ask first.'
       />
       <div className="space-y-4">
         {(['allow', 'deny'] as const).map((kind) => (
@@ -1148,7 +1154,7 @@ function UserGuideSection() {
           Type in the composer and press Enter. Use the + menu to pick a model, switch between Build / Plan / Ask, or attach files and images. Build can read, write, run commands and use the terminal; Plan and Ask are read-only.
         </GuideCard>
         <GuideCard title="3 · Permissions">
-          File writes, edits, shell commands and terminal sessions ask first. Choose Deny, Always (remember for this project) or Allow once. Allow/Deny rules are editable under Settings → Permissions.
+          Destructive and large shell commands ask first, plus file writes, edits and terminal sessions. Choose Deny, Always (remember for this project) or Allow once. Simple commands run without a card. Pick which command classes ask under Settings → Command Guard; Allow/Deny rules are editable under Settings → Permissions.
         </GuideCard>
         <GuideCard title="4 · Workspace">
           The agent and editor work inside the folder where the server was started. Files outside that folder (except ~/.vyme) are rejected. Open the project files with the floating button above the composer or from the drawer.

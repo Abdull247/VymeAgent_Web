@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ProviderConfig, ServerSettings, VymeConfig, WorkspaceInfo } from '../shared/types.js';
+import { DEFAULT_COMMAND_GUARD } from './command-guard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -215,7 +216,7 @@ export function defaultConfig(): VymeConfig {
     defaultModel: '',
     helperModels: {},
     settings: { ...DEFAULT_SETTINGS },
-    permissions: { allow: [], deny: [] },
+    permissions: { allow: [], deny: [], commandGuard: { ...DEFAULT_COMMAND_GUARD } },
     customPrompts: {},
     github: { token: '', defaultRepo: '' },
   };
@@ -283,6 +284,11 @@ function normalizeConfig(raw: Partial<VymeConfig> | null | undefined): VymeConfi
     permissions: {
       allow: Array.isArray(raw.permissions?.allow) ? raw.permissions!.allow.map(String) : [],
       deny: Array.isArray(raw.permissions?.deny) ? raw.permissions!.deny.map(String) : [],
+      commandGuard: {
+        simple: raw.permissions?.commandGuard?.simple === true,
+        heavy: raw.permissions?.commandGuard?.heavy !== false,
+        destructive: raw.permissions?.commandGuard?.destructive !== false,
+      },
     },
     customPrompts: raw.customPrompts && typeof raw.customPrompts === 'object' ? raw.customPrompts : {},
     github: {
