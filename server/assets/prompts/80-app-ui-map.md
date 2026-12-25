@@ -29,7 +29,7 @@ Path: **Drawer → Settings**. The settings home lists these groups, in this ord
 - **GitHub**: store a personal access token and optional default repository for the `github` and `githubWrite` tools.
 - **Available Tools**: the built-in tool list with descriptions and permission mode.
 - **Prompts**: view and edit the system prompt fragments.
-- **Preferences**: enter-to-send, auto-compaction threshold, retry attempts, timeouts, task list position.
+- **Preferences**: enter-to-send, context ring around the send button, auto-compaction threshold (the ring turns red there), retry attempts, timeouts, task list position.
 
 ### Other screens
 - **Editor**: file tree + VSCode-style code editor with tabs. Opens files from tool result cards too.

@@ -40,6 +40,8 @@ export interface VymeSettings {
   themePreset: 'charcoal' | 'coffee' | 'graphite' | 'forest' | 'default';
   enterToSend: boolean;
   showReasoning: boolean;
+  /** Draw the context usage ring around the send button. */
+  showContextRing: boolean;
   compactionThreshold: number;
   maxNetworkRetries: number;
   firstByteTimeoutSec: number;
@@ -94,6 +96,8 @@ export interface VymeConfig {
     token?: string;
     defaultRepo?: string;
   };
+  /** One-time config migrations that already ran, so a user choice is not changed twice. */
+  migrations?: Record<string, boolean>;
 }
 
 export type AppMode = 'CHAT' | 'CODE';
@@ -145,6 +149,8 @@ export interface ChatSession {
   totalInputTokens: number;
   totalOutputTokens: number;
   lastInputTokens: number;
+  /** Context window of the session model in tokens. Used by the context ring. */
+  contextBudget?: number;
   isPinned: boolean;
   parentId?: string | null;
   subagentType?: string | null;

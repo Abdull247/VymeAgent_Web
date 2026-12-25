@@ -10,6 +10,7 @@ import type {
   TokenUsage,
 } from '../shared/types.js';
 import { SESSIONS_DIR, VYME_DIR, getWorkspaceName } from './config.js';
+import { deleteSessionMemory } from './session-memory.js';
 
 const cache = new Map<string, SessionDetail>();
 
@@ -208,6 +209,7 @@ export function deleteSession(id: string): void {
   cache.delete(id);
   const file = sessionFile(id);
   if (fs.existsSync(file)) fs.unlinkSync(file);
+  deleteSessionMemory(id);
 }
 
 export function deleteSessionsByWorkspace(workspaceName: string): number {

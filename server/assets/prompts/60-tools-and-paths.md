@@ -4,6 +4,7 @@
 - Tool parameters and usage follow the tool schema; this section only covers choice and behavior.
 - Independent tool calls should run in parallel; dependent calls should run in order.
 - Tool results are JSON: `{"status":"success","data":{...}}` or `{"status":"error","message":"...","code":"..."}`. Read `data` for the real result. When output is truncated, the result includes `output_truncated: true` and `output_path`; read it in segments with `readFile(path=output_path, start_line=...)`. Do not re-run the command because of truncation.
+- Working memory: the app records your tool results and the user requests automatically. A digest named "Automatic working memory" can appear at the end of the messages. It lists the files you already read or changed, the commands you already ran and their result. Trust it and continue from it. Do not call the same tool again only to recover a fact that the digest already states. It stays after the context is compacted; the readable copy is in `~/.vyme/session-memory/`.
 
 ## Tool choice
 - Prefer dedicated tools. Use the shell only for what dedicated tools cannot do.

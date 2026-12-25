@@ -397,6 +397,9 @@ function PreferencesSection({ settings, onCommit }: { settings: VymeSettings; on
           <Row title="Show reasoning" description="Show model thinking traces as a collapsible row in the chat.">
             <Toggle checked={settings.showReasoning} onChange={(v) => void onCommit({ showReasoning: v })} size="sm" />
           </Row>
+          <Row title="Context ring" description="Draw a ring around the send button. It fills as the context window is used and turns amber, then red, at the auto-compaction point.">
+            <Toggle checked={settings.showContextRing !== false} onChange={(v) => void onCommit({ showContextRing: v })} size="sm" />
+          </Row>
           <Row title="Task bar position" description="Where the live task list (todo bar) is shown.">
             <div className="w-[230px] max-w-[52vw]">
               <Segmented
@@ -413,7 +416,7 @@ function PreferencesSection({ settings, onCommit }: { settings: VymeSettings; on
         </Card>
 
         <Card>
-          <Row title="Compaction threshold" description="Compact the session automatically when estimated context usage passes this share of the window.">
+          <Row title="Compaction threshold" description="Compact the session automatically when estimated context usage passes this share of the window. The context ring turns red at this point.">
             <RangeField value={settings.compactionThreshold} min={10} max={95} suffix="%" onCommit={(v) => void onCommit({ compactionThreshold: v })} />
           </Row>
           <Row title="Context window override" description="0 = automatic from model name. Set a value (tokens) to override context budget and compaction math.">

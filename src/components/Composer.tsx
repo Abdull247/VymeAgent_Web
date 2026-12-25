@@ -73,6 +73,11 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
   const plusWrapRef = useRef<HTMLDivElement>(null);
 
   const enterToSend = config?.settings.enterToSend ?? true;
+  const showContextRing = config?.settings.showContextRing !== false;
+  const compactThreshold = config?.settings.compactionThreshold ?? 90;
+  const contextUsage = useStore((s) => s.contextUsage[session.id]);
+  const usedTokens = contextUsage?.tokens ?? session.lastInputTokens ?? 0;
+  const contextBudget = contextUsage?.budget ?? session.contextBudget ?? 0;
   const modelInfo = activeProviderFor(config, session);
   const reasoningEffort: ReasoningEffort = session.reasoningEffort || 'medium';
   const hasPanel = useStore((s) =>
@@ -386,33 +391,38 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            {showStop ? (
-              <button
-                type="button"
-                aria-label="Stop"
-                onClick={abort}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--vyme-red)] text-white transition hover:opacity-90"
-              >
-                <Square size={11} fill="currentColor" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                aria-label="Send"
-                disabled={!canSend || uploading > 0}
-                onClick={submit}
-                className={cn(
-                  'flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-opacity duration-75',
-                  !canSend || uploading > 0
-                    ? 'cursor-not-allowed bg-white/10 text-[var(--vyme-muted)]'
-                    : running
-                      ? 'bg-[#f59e0b] text-white hover:opacity-85'
-                      : 'bg-[var(--vyme-send)] text-[var(--vyme-send-fg)] hover:opacity-85',
-                )}
-              >
-                <ArrowUp size={16} strokeWidth={2.2} />
-              </button>
-            )}
+            <span className="relative flex h-7 w-7 shrink-0 items-center justify-center">
+              {showContextRing && contextBudget > 0 && usedTokens > 0 && (
+                <ContextRing used={usedTokens} budget={contextBudget} threshold={compactThreshold} />
+              )}
+              {showStop ? (
+                <button
+                  type="button"
+                  aria-label="Stop"
+                  onClick={abort}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--vyme-red)] text-white transition hover:opacity-90"
+                >
+                  <Square size={11} fill="currentColor" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="Send"
+                  disabled={!canSend || uploading > 0}
+                  onClick={submit}
+                  className={cn(
+                    'flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-opacity duration-75',
+                    !canSend || uploading > 0
+                      ? 'cursor-not-allowed bg-white/10 text-[var(--vyme-muted)]'
+                      : running
+                        ? 'bg-[#f59e0b] text-white hover:opacity-85'
+                        : 'bg-[var(--vyme-send)] text-[var(--vyme-send-fg)] hover:opacity-85',
+                  )}
+                >
+                  <ArrowUp size={16} strokeWidth={2.2} />
+                </button>
+              )}
+            </span>
           </div>
         </div>
       </div>
@@ -474,6 +484,47 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
         </div>
       </Sheet>
     </div>
+  );
+}
+
+/**
+ * Ring around the send button that fills as the context window fills. It turns amber just
+ * before the auto-compaction point and red at it, which is where the session gets compacted.
+ */
+function ContextRing({ used, budget, threshold }: { used: number; budget: number; threshold: number }) {
+  const pct = Math.max(0, Math.min(100, (used / Math.max(1, budget)) * 100));
+  const radius = 15.5;
+  const circumference = 2 * Math.PI * radius;
+  const color = pct >= threshold ? '#f87171' : pct >= threshold - 10 ? '#fbbf24' : 'var(--vyme-send)';
+  const tickAngle = ((-90 + (Math.min(100, Math.max(1, threshold)) / 100) * 360) * Math.PI) / 180;
+  const tickX = 18 + 16.9 * Math.cos(tickAngle);
+  const tickY = 18 + 16.9 * Math.sin(tickAngle);
+  const title = `Context ${Math.round(pct)}% · ${Math.round(used / 1000)}k of ${Math.round(budget / 1000)}k tokens · compact at ${threshold}%`;
+  return (
+    <svg
+      width={36}
+      height={36}
+      viewBox="0 0 36 36"
+      aria-hidden
+      className="pointer-events-none absolute -inset-1 h-9 w-9"
+    >
+      <title>{title}</title>
+      <circle cx={18} cy={18} r={radius} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth={2.2} />
+      <circle
+        cx={18}
+        cy={18}
+        r={radius}
+        fill="none"
+        stroke={color}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeDasharray={circumference}
+        strokeDashoffset={circumference * (1 - pct / 100)}
+        transform="rotate(-90 18 18)"
+        style={{ transition: 'stroke-dashoffset 500ms ease, stroke 300ms ease' }}
+      />
+      <circle cx={tickX} cy={tickY} r={1.25} fill="rgba(255,255,255,0.55)" />
+    </svg>
   );
 }
 

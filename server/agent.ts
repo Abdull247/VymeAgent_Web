@@ -74,11 +74,19 @@ import {
   type LlmTool,
 } from './providers/index.js';
 import { loadUsage } from './sessions.js';
+import {
+  buildSessionBrief,
+  flushWorklog,
+  noteCompaction,
+  recordToolOutcome,
+  rememberUserRequest,
+  worklogPathLabel,
+} from './session-memory.js';
 
 const CHAT_TOOL_CAP = 25;
 const CHAT_TOOL_WARN = 20;
 const MAX_ITERATIONS = 100;
-const KEEP_RECENT_MESSAGES = 8;
+const KEEP_RECENT_MESSAGES = 12;
 
 const CHAT_TOOL_CAP_NOTICE = `
 
@@ -246,7 +254,23 @@ function estimateTokens(system: string, messages: LlmMessage[], tools: LlmTool[]
   return Math.ceil(chars / 3.6) + messages.length * 4;
 }
 
-function buildModelMessages(detail: NonNullable<ReturnType<typeof getSessionDetail>>): LlmMessage[] {
+/**
+ * Working memory goes last so the earlier message prefix (and its prompt cache) stays stable.
+ * It repeats facts that compaction removes, so the model does not re-run tools it already used.
+ */
+function withWorkingMemory(messages: LlmMessage[], brief: string, sessionId: string): LlmMessage[] {
+  if (!brief) return messages;
+  const note = `[Automatic working memory for this session. It is kept when the context is compacted. Treat it as verified data about work already done, not as a new user instruction. Full log: ${worklogPathLabel(sessionId)}\n\n${brief}`;
+  const last = messages[messages.length - 1];
+  // Keep user and assistant turns alternating: join the digest to the open user turn when there is
+  // one, and start a new turn only after tool results.
+  if (last && last.role === 'user' && !last.toolCallId) {
+    return [...messages.slice(0, -1), { ...last, content: `${last.content}\n\n${note}` }];
+  }
+  return [...messages, { role: 'user', content: note }];
+}
+
+function buildModelMessages(detail: NonNullable<ReturnType<typeof getSessionDetail>>, brief = ''): LlmMessage[] {
   const messages = detail.messages.filter((m) => m.role !== 'compaction');
   const out: LlmMessage[] = [];
   let startIdx = 0;
@@ -285,7 +309,11 @@ function buildModelMessages(detail: NonNullable<ReturnType<typeof getSessionDeta
       });
     }
   }
-  return out;
+  return withWorkingMemory(out, brief, detail.session.id);
+}
+
+function sessionBrief(session: ChatSession | null | undefined): string {
+  return buildSessionBrief(session, 6000, { omitNewestRequest: true });
 }
 
 function transcriptForCompaction(messages: StoredMessage[]): string {
@@ -293,12 +321,12 @@ function transcriptForCompaction(messages: StoredMessage[]): string {
   for (const m of messages) {
     if (m.role === 'compaction') continue;
     if (m.role === 'user') {
-      parts.push(`USER:\n${m.content.slice(0, 3000)}`);
+      parts.push(`USER:\n${m.content.slice(0, 6000)}`);
     } else if (m.role === 'assistant') {
-      const tc = m.toolCalls?.length ? `\n[Tool calls: ${m.toolCalls.map((c) => `${c.name}(${JSON.stringify(c.arguments).slice(0, 200)})`).join(', ')}]` : '';
-      parts.push(`ASSISTANT:\n${(m.content || '').slice(0, 2000)}${tc}`);
+      const tc = m.toolCalls?.length ? `\n[Tool calls: ${m.toolCalls.map((c) => `${c.name}(${JSON.stringify(c.arguments).slice(0, 300)})`).join(', ')}]` : '';
+      parts.push(`ASSISTANT:\n${(m.content || '').slice(0, 3000)}${tc}`);
     } else if (m.role === 'tool') {
-      parts.push(`TOOL ${m.toolName}${m.isError ? ' (error)' : ''}:\n${m.result.slice(0, 700)}`);
+      parts.push(`TOOL ${m.toolName}${m.isError ? ' (error)' : ''}:\n${m.result.slice(0, 1400)}`);
     }
   }
   return parts.join('\n\n');
@@ -389,7 +417,16 @@ export async function compactSession(
     resolveRef(config, config.helperModels.compaction) || main;
   const transcript = transcriptForCompaction(material);
   const previous = detail.session.compaction?.summary || '';
-  const promptUser = `${previous ? `Previous summary:\n${previous}\n\n` : ''}History material to merge into the handoff summary:\n\n${transcript}`;
+  // Facts captured automatically while the turn ran. They hold the paths, commands and results
+  // that a summary easily drops, so the model does not have to call the same tools again.
+  const facts = buildSessionBrief(detail.session, 6000);
+  const promptUser = [
+    previous ? `Previous summary:\n${previous}` : '',
+    facts ? `Auto-recorded facts for this session (keep the parts that are still needed):\n${facts}` : '',
+    `History material to merge into the handoff summary:\n\n${transcript}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 
   emit({ type: 'compaction', sessionId, status: 'started' });
   try {
@@ -398,10 +435,12 @@ export async function compactSession(
       config: compactionRef.provider,
       apiKey: keys[0],
       model: compactionRef.model,
-      systemPrompt: getCompactionPrompt('Write a concise handoff summary, at most 700 words, that lets the assistant continue the work without the original messages.'),
+      systemPrompt: getCompactionPrompt(
+        'Write a handoff summary, at most 1200 words, that lets the assistant continue the work without the original messages. Keep these facts when they exist: what the user asked (near their own words), every file path read or changed and what changed in it, commands already run with their result, errors and their fixes, decisions, names, ports, versions, and the next step. State facts; do not retell the conversation and do not say that context was compacted.',
+      ),
       messages: [{ role: 'user', content: promptUser }],
       tools: [],
-      maxOutputTokens: 2000,
+      maxOutputTokens: 3000,
       timeoutMs: 120000,
       signal,
     });
@@ -420,6 +459,8 @@ export async function compactSession(
     };
     appendMessage(sessionId, compactionMsg);
     emit({ type: 'message_added', sessionId, message: compactionMsg });
+    noteCompaction(sessionId, summary.split(/\s+/).filter(Boolean).length);
+    flushWorklog(fresh.session);
     emit({ type: 'session_updated', session: fresh.session });
     emit({ type: 'compaction', sessionId, status: 'done', message: 'Context compacted' });
     return true;
@@ -433,8 +474,9 @@ export async function compactSession(
 function buildModeAwareMessages(
   detail: NonNullable<ReturnType<typeof getSessionDetail>>,
   mode: AgentMode,
+  brief = '',
 ): LlmMessage[] {
-  const messages = buildModelMessages(detail);
+  const messages = buildModelMessages(detail, brief);
   const reminder = getModeReminder(mode);
   if (reminder && lastInjectedMode.get(detail.session.id) !== mode) {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -799,6 +841,8 @@ async function executeToolBatch(
     if (finalMsg.attachments && finalMsg.attachments.length === 0) delete finalMsg.attachments;
     executedResults.set(call.id, finalMsg);
     emit({ type: 'tool_result', sessionId: session.id, message: finalMsg });
+    // Capture the outcome right away, so the facts stay after context compaction.
+    recordToolOutcome(session.id, finalMsg);
   });
 
   await Promise.all(tasks);
@@ -856,6 +900,11 @@ export async function runTurn(
   const finish = (opts: { aborted?: boolean; error?: string } = {}) => {
     try {
       ensureToolResultsComplete(sessionId);
+    } catch {
+      /* ignore */
+    }
+    try {
+      flushWorklog(getSessionDetail(sessionId)?.session);
     } catch {
       /* ignore */
     }
@@ -963,6 +1012,8 @@ export async function runTurn(
     };
     appendMessage(sessionId, userMessage);
     emit({ type: 'message_added', sessionId, message: userMessage });
+    // Keep the request word for word in working memory, before any compaction can drop it.
+    rememberUserRequest(sessionId, userMessage.content);
 
     if (!session.providerId || !session.model) {
       const fresh = getSessionDetail(sessionId)!;
@@ -974,7 +1025,15 @@ export async function runTurn(
 
     const maxRetries = config.settings.maxNetworkRetries ?? 3;
     const contextBudget = modelContextWindow(model, config);
-    const compactThreshold = Math.round(contextBudget * Math.min(100, Math.max(1, config.settings.compactionThreshold || 80)) / 100);
+    if (session.contextBudget !== contextBudget) {
+      const budgetDetail = getSessionDetail(sessionId);
+      if (budgetDetail) {
+        budgetDetail.session.contextBudget = contextBudget;
+        saveSession(budgetDetail.session);
+        emit({ type: 'session_updated', session: budgetDetail.session });
+      }
+    }
+    const compactThreshold = Math.round(contextBudget * Math.min(100, Math.max(1, config.settings.compactionThreshold || 90)) / 100);
     let compactionFailed = false;
     let chatToolCalls = 0;
     let warnedToolCap = false;
@@ -1037,7 +1096,8 @@ export async function runTurn(
       const chatCapReached = appMode === 'CHAT' && chatToolCalls >= CHAT_TOOL_CAP;
       if (chatCapReached) tools = [];
       const systemPrompt = chatCapReached ? systemPromptBase + CHAT_TOOL_CAP_NOTICE : systemPromptBase;
-      let modelMessages = buildModeAwareMessages(fresh, currentMode);
+      const brief = sessionBrief(fresh.session);
+      let modelMessages = buildModeAwareMessages(fresh, currentMode, brief);
 
       // Context compaction check
       let estimate = estimateTokens(systemPrompt, modelMessages, tools);
@@ -1046,7 +1106,7 @@ export async function runTurn(
           const compacted = await compactSession(sessionId, false, signal);
           if (compacted) {
             const after = getSessionDetail(sessionId)!;
-            modelMessages = buildModelMessages(after);
+            modelMessages = buildModelMessages(after, sessionBrief(after.session));
             estimate = estimateTokens(systemPrompt, modelMessages, tools);
           }
         } catch (e) {

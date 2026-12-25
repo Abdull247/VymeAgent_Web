@@ -50,11 +50,12 @@ export const SESSIONS_DIR = path.join(VYME_DIR, 'sessions');
 export const LOGS_DIR = path.join(VYME_DIR, 'logs');
 export const TOOL_OUTPUT_DIR = path.join(VYME_DIR, 'tool-output');
 export const MEMORY_DIR = path.join(VYME_DIR, 'memory');
+export const SESSION_MEMORY_DIR = path.join(VYME_DIR, 'session-memory');
 export const SKILLS_DIR = path.join(VYME_DIR, 'skills');
 export const CUSTOM_PROMPTS_DIR = path.join(VYME_DIR, 'prompts.custom');
 export const ATTACHMENTS_DIR = path.join(VYME_DIR, 'attachments');
 
-for (const dir of [VYME_DIR, SESSIONS_DIR, LOGS_DIR, TOOL_OUTPUT_DIR, MEMORY_DIR, SKILLS_DIR, CUSTOM_PROMPTS_DIR, ATTACHMENTS_DIR]) {
+for (const dir of [VYME_DIR, SESSIONS_DIR, LOGS_DIR, TOOL_OUTPUT_DIR, MEMORY_DIR, SESSION_MEMORY_DIR, SKILLS_DIR, CUSTOM_PROMPTS_DIR, ATTACHMENTS_DIR]) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
@@ -168,7 +169,8 @@ export const DEFAULT_SETTINGS: VymeConfig['settings'] = {
   themePreset: 'charcoal',
   enterToSend: true,
   showReasoning: true,
-  compactionThreshold: 80,
+  showContextRing: true,
+  compactionThreshold: 90,
   maxNetworkRetries: 3,
   firstByteTimeoutSec: 300,
   streamIdleTimeoutSec: 0,
@@ -274,13 +276,21 @@ function normalizeConfig(raw: Partial<VymeConfig> | null | undefined): VymeConfi
   const base = defaultConfig();
   if (!raw || typeof raw !== 'object') return base;
   const providers = Array.isArray(raw.providers) ? raw.providers.map((p) => normalizeProvider(p)) : [];
+  const migrations = raw.migrations && typeof raw.migrations === 'object' ? { ...raw.migrations } : {};
+  const settings = { ...base.settings, ...(raw.settings || {}) };
+  // Configs saved before the context ring used 80 as the auto-compaction point. Move that old
+  // default once, so auto-compaction happens at 90 like the mobile app. Explicit choices stay.
+  if (!migrations.compactionThreshold90 && settings.compactionThreshold === 80) {
+    settings.compactionThreshold = DEFAULT_SETTINGS.compactionThreshold;
+  }
+  migrations.compactionThreshold90 = true;
   return {
     server: normalizeServer(raw.server),
     providers,
     defaultProviderId: String(raw.defaultProviderId || ''),
     defaultModel: String(raw.defaultModel || ''),
     helperModels: raw.helperModels && typeof raw.helperModels === 'object' ? raw.helperModels : {},
-    settings: { ...base.settings, ...(raw.settings || {}) },
+    settings,
     permissions: {
       allow: Array.isArray(raw.permissions?.allow) ? raw.permissions!.allow.map(String) : [],
       deny: Array.isArray(raw.permissions?.deny) ? raw.permissions!.deny.map(String) : [],
@@ -295,6 +305,7 @@ function normalizeConfig(raw: Partial<VymeConfig> | null | undefined): VymeConfi
       token: String(raw.github?.token || '').trim(),
       defaultRepo: String(raw.github?.defaultRepo || '').trim(),
     },
+    migrations,
   };
 }
 
