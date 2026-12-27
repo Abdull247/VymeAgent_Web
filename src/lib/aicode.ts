@@ -93,6 +93,9 @@ export interface WhatsAppLink {
   jid?: string | null;
   qr?: string | null;
   qrUpdatedAt?: string | null;
+  /** 8 character code for the "link with phone number" flow. */
+  pairingCode?: string | null;
+  pairingCodeUpdatedAt?: string | null;
   connected: boolean;
   active: boolean;
   lastError?: string | null;
@@ -363,6 +366,14 @@ export function getWhatsAppLink(id: string): Promise<WhatsAppLink> {
   return sessionRequest<WhatsAppLink>(`/api/connectors/whatsapp/links/${encodeURIComponent(id)}`);
 }
 
+export function requestWhatsAppPairingCode(id: string, phoneNumber: string): Promise<WhatsAppLink> {
+  return sessionRequest<WhatsAppLink>(`/api/connectors/whatsapp/links/${encodeURIComponent(id)}/pairing-code`, {
+    method: 'POST',
+    body: { phoneNumber },
+    timeoutMs: 60_000,
+  });
+}
+
 export function disconnectWhatsAppLink(id: string): Promise<WhatsAppLink> {
   return sessionRequest<WhatsAppLink>(`/api/connectors/whatsapp/links/${encodeURIComponent(id)}/disconnect`, {
     method: 'POST',
@@ -383,12 +394,14 @@ export function deleteWhatsAppLink(id: string): Promise<{ ok: boolean }> {
   });
 }
 
-export function linkStatusLabel(link: Pick<WhatsAppLink, 'status' | 'connected'>): string {
+export function linkStatusLabel(
+  link: Pick<WhatsAppLink, 'status' | 'connected'> & { pairingCode?: string | null },
+): string {
   switch (link.status) {
     case 'linked':
       return link.connected ? 'Connected' : 'Linked (socket closed)';
     case 'pending':
-      return 'Waiting for QR scan';
+      return link.pairingCode ? 'Waiting for the code' : 'Waiting for QR scan';
     case 'disconnected':
       return 'Disconnected';
     case 'logged_out':
