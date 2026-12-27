@@ -158,11 +158,11 @@ export function MarketplaceScreen() {
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search these skills"
+              placeholder="Search skills"
               className="min-w-0 flex-1 bg-transparent font-sans-app text-[13.5px] text-[var(--vyme-text)] outline-none placeholder:text-[var(--vyme-subtle)]"
             />
           </div>
-          <span className="shrink-0 font-interface text-[11.5px] text-[var(--vyme-muted)]">{baseUrlHost()}</span>
+          <span className="max-w-[132px] shrink-0 truncate font-interface text-[11.5px] text-[var(--vyme-muted)]">{baseUrlHost()}</span>
         </div>
 
         <div className="-mx-4 mt-3 flex gap-2 overflow-x-auto px-4 pb-1">
@@ -228,7 +228,44 @@ export function MarketplaceScreen() {
         </div>
       </div>
 
-      <Sheet open={Boolean(detailId)} onClose={closeDetail} wide>
+      <Sheet
+        open={Boolean(detailId)}
+        onClose={closeDetail}
+        wide
+        footer={
+          detail && !detailLoading && !detailError ? (
+            <div>
+              <Segmented
+                value={installScope}
+                onChange={(value) => setInstallScope(value as 'global' | 'project')}
+                options={[
+                  { value: 'global', label: 'Global skills' },
+                  { value: 'project', label: 'This project' },
+                ]}
+              />
+              <button
+                type="button"
+                onClick={() => void install()}
+                disabled={installing}
+                className="mt-2.5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-white px-4 py-2.5 font-interface text-[14px] font-medium text-black transition hover:bg-white/90 disabled:opacity-60"
+              >
+                {installing ? (
+                  <>
+                    <Spinner size={16} /> Installing…
+                  </>
+                ) : (
+                  <>
+                    <DownloadCloud size={16} /> Install skill
+                  </>
+                )}
+              </button>
+              <p className="mt-1.5 text-center font-sans-app text-[11px] leading-snug text-[var(--vyme-muted)]">
+                The agent reads it in the next turn.
+              </p>
+            </div>
+          ) : undefined
+        }
+      >
         {detailLoading ? (
           <div className="flex justify-center py-12 text-[var(--vyme-muted)]">
             <Spinner size={22} />
@@ -280,37 +317,6 @@ export function MarketplaceScreen() {
               </div>
             </div>
 
-            <div className="mt-4">
-              <div className="mb-1.5 font-interface text-[12.5px] text-[var(--vyme-text-2)]">Install into</div>
-              <Segmented
-                value={installScope}
-                onChange={(value) => setInstallScope(value as 'global' | 'project')}
-                options={[
-                  { value: 'global', label: 'Global skills' },
-                  { value: 'project', label: 'This project' },
-                ]}
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => void install()}
-              disabled={installing}
-              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-full bg-white px-4 py-2.5 font-interface text-[14px] font-medium text-black transition hover:bg-white/90 disabled:opacity-60"
-            >
-              {installing ? (
-                <>
-                  <Spinner size={16} /> Installing…
-                </>
-              ) : (
-                <>
-                  <DownloadCloud size={16} /> Install skill
-                </>
-              )}
-            </button>
-            <p className="mt-2 text-center font-sans-app text-[11.5px] leading-relaxed text-[var(--vyme-muted)]">
-              The body is written to your local skills folder. The agent sees it in the next turn.
-            </p>
           </div>
         ) : null}
       </Sheet>

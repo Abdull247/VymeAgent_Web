@@ -5,8 +5,8 @@ import { BackButton, Sheet, Spinner } from '../components/ui';
 import {
   baseUrlHost,
   clearSession,
-  ensureSession,
   getMe,
+  getSession,
   listProviders,
   listWhatsAppLinks,
   setBaseUrl,
@@ -48,10 +48,16 @@ export function ConnectorsScreen() {
     loadProviders();
   }, [loadProviders]);
 
-  // The list only writes nothing: a web session is created when a connector
-  // opens. This refresh is for an existing session only.
+  // A visit must not write to the server, so this only refreshes an existing
+  // session. The sheet registers this browser on the first connector tap.
   useEffect(() => {
     let alive = true;
+    if (!getSession()) {
+      setLinkCountLoaded(true);
+      return () => {
+        alive = false;
+      };
+    }
     (async () => {
       try {
         const linksNow = await listWhatsAppLinks();
@@ -89,6 +95,11 @@ export function ConnectorsScreen() {
     }
     return provider.description || '';
   };
+
+  const handleLinksChange = useCallback((next: WhatsAppLink[]) => {
+    setLinks(next);
+    setLinkCountLoaded(true);
+  }, []);
 
   const applyServer = () => {
     const value = serverDraft.trim();
@@ -220,7 +231,7 @@ export function ConnectorsScreen() {
         </div>
       </div>
 
-      {/* WHATSAPP_SHEET */}
+      <WhatsAppSheet open={whatsappOpen} onClose={() => setWhatsappOpen(false)} onLinksChange={handleLinksChange} />
 
       <Sheet open={serverOpen} onClose={() => setServerOpen(false)} title="AICode Pro server">
         <div className="space-y-4">

@@ -267,16 +267,23 @@ export function SkillsSection({
                           <Book size={17} />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="flex items-center gap-2">
-                            <span className="truncate font-interface text-[14.5px] font-medium text-[var(--vyme-text)]">{s.name}</span>
-                            <span className={cn('rounded-full px-2 py-0.5 font-interface text-[10.5px]', s.disabled ? 'bg-white/[0.07] text-[var(--vyme-muted)]' : 'bg-[#4ade80]/15 text-[#4ade80]')}>
-                              {s.disabled ? 'Disabled' : 'Enabled'}
-                            </span>
-                            <ScopeBadge scope={s.scope} />
+                          <span
+                            className={cn(
+                              'block truncate font-interface text-[14.5px] font-medium',
+                              s.disabled ? 'text-[var(--vyme-muted)]' : 'text-[var(--vyme-text)]',
+                            )}
+                            title={s.name}
+                          >
+                            {s.name}
                           </span>
-                          <span className="mt-0.5 block truncate font-sans-app text-[12.5px] text-[var(--vyme-muted)]">{s.description || 'No description'}</span>
+                          <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
+                            <span className="shrink-0">
+                              <ScopeBadge scope={s.scope} />
+                            </span>
+                            <span className="min-w-0 truncate font-sans-app text-[12.5px] text-[var(--vyme-muted)]">{s.description || 'No description'}</span>
+                          </span>
                         </span>
-                        <ChevronRight size={17} className="shrink-0 text-[var(--vyme-subtle)]" />
+                        <ChevronRight size={17} className="hidden shrink-0 text-[var(--vyme-subtle)] sm:block" />
                       </button>
                       <Toggle checked={!s.disabled} onChange={(v) => void toggle(s, !v)} size="sm" />
                       <button
