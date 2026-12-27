@@ -14,6 +14,7 @@ import {
   Image as ImageIcon,
   ListChecks,
   Map as MapIcon,
+  MessageCircle,
   MessageCircleQuestion,
   Paperclip,
   PencilLine,
@@ -117,6 +118,7 @@ function toolIcon(name: string): ReactNode {
   const p = { size: 16, strokeWidth: 1.8 };
   const lower = name.toLowerCase();
   if (lower.startsWith('mcp__')) return <Plug {...p} />;
+  if (lower.startsWith('whatsapp_')) return <MessageCircle {...p} />;
   switch (lower) {
     case 'writefile':
     case 'editfile':
@@ -166,6 +168,7 @@ function toolIcon(name: string): ReactNode {
 export function toolRunningLabel(name: string | null | undefined): string {
   const lower = (name || '').toLowerCase();
   if (lower.startsWith('mcp__')) return 'Calling MCP tool';
+  if (lower.startsWith('whatsapp_')) return 'Using WhatsApp';
   switch (lower) {
     case 'writefile':
     case 'editfile':
@@ -284,7 +287,7 @@ function formatArgsText(args: Record<string, unknown>): string {
 
 function argHint(args: Record<string, unknown>): string | null {
   if (!args) return null;
-  const preferred = ['command', 'cmd', 'path', 'file_path', 'file', 'query', 'pattern', 'url', 'name', 'skill_name'];
+  const preferred = ['command', 'cmd', 'path', 'file_path', 'file', 'query', 'pattern', 'url', 'name', 'skill_name', 'jid', 'phone'];
   for (const key of preferred) {
     if (args[key] != null) {
       const v = typeof args[key] === 'string' ? (args[key] as string) : JSON.stringify(args[key]);

@@ -75,6 +75,13 @@ import {
   removeMcpServer,
   saveMcpServer,
 } from './mcp.js';
+import {
+  clearConnectorSession,
+  getConnectorState,
+  publicConnectorSession,
+  refreshConnectorState,
+  saveConnectorSession,
+} from './connectors.js';
 import { closeTerminalSession, createTerminalSession, terminalSessions } from './terminal.js';
 
 const execFileAsync = promisify(execFile);
@@ -323,6 +330,28 @@ app.get('/api/usage', (_req, res) => {
 
 app.get('/api/tools', (_req, res) => {
   res.json(catalogWithAvailability());
+});
+
+// ---------------- connectors (session shared by the browser) ----------------
+
+app.get('/api/connectors/session', async (_req, res) => {
+  const state = await refreshConnectorState(true);
+  res.json({ ...state, session: publicConnectorSession() });
+});
+
+app.post('/api/connectors/session', async (req, res) => {
+  try {
+    saveConnectorSession((req.body || {}) as Record<string, unknown>);
+    const state = await refreshConnectorState(true);
+    res.json({ ...state, session: publicConnectorSession() });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+app.delete('/api/connectors/session', (_req, res) => {
+  clearConnectorSession();
+  res.json({ ...getConnectorState(), session: publicConnectorSession() });
 });
 
 // ---------------- skills ----------------

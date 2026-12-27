@@ -18,6 +18,7 @@ import type {
   VymeConfig,
 } from '../shared/types.js';
 import { findAgentDefinition } from './agents.js';
+import { refreshConnectorState } from './connectors.js';
 import { classifyCommand, commandNeedsAsk, commandOfToolCall } from './command-guard.js';
 import { takeSessionNotifications, wakeSessionIfNotified } from './subagents.js';
 import {
@@ -923,6 +924,8 @@ export async function runTurn(
   try {
     const config = loadConfig();
     const session = detail.session;
+    // Refresh linked connector accounts so the prompt shows the current WhatsApp status.
+    await refreshConnectorState(true).catch(() => undefined);
     let text = rawText.trim();
     if (!text && attachments.length === 0) {
       activeRuns.delete(sessionId);

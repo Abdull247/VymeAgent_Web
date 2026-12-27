@@ -1,0 +1,1203 @@
+{
+  "version": 1,
+  "connector": {
+    "id": "whatsapp",
+    "name": "WhatsApp",
+    "toolsEndpoint": "/api/connectors/whatsapp/tools",
+    "runEndpoint": "/api/connectors/whatsapp/links/:id/tools/:tool"
+  },
+  "tools": [
+    {
+      "name": "send_text",
+      "category": "messaging",
+      "description": "Send a text message to a person or group.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID (for example 2348012345678@s.whatsapp.net or 123@g.us)"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": true,
+          "description": "Message text"
+        }
+      ]
+    },
+    {
+      "name": "send_image",
+      "category": "messaging",
+      "description": "Send an image from a URL or base64 data.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "required": false,
+          "description": "Public image URL or data URL"
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "required": false,
+          "description": "Caption"
+        }
+      ]
+    },
+    {
+      "name": "send_video",
+      "category": "messaging",
+      "description": "Send a video from a URL or base64 data.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "required": false,
+          "description": "Public video URL or data URL"
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "required": false,
+          "description": "Caption"
+        }
+      ]
+    },
+    {
+      "name": "send_audio",
+      "category": "messaging",
+      "description": "Send an audio clip or a voice note.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "required": false,
+          "description": "Public audio URL or data URL"
+        },
+        {
+          "name": "ptt",
+          "type": "boolean",
+          "required": false,
+          "description": "true for a voice note"
+        }
+      ]
+    },
+    {
+      "name": "send_document",
+      "category": "messaging",
+      "description": "Send a file.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "required": false,
+          "description": "Public file URL or data URL"
+        },
+        {
+          "name": "filename",
+          "type": "string",
+          "required": false,
+          "description": "File name"
+        },
+        {
+          "name": "caption",
+          "type": "string",
+          "required": false,
+          "description": "Caption"
+        }
+      ]
+    },
+    {
+      "name": "send_sticker",
+      "category": "messaging",
+      "description": "Send a sticker from a URL or base64 data.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "required": false,
+          "description": "Public sticker URL or data URL"
+        }
+      ]
+    },
+    {
+      "name": "send_location",
+      "category": "messaging",
+      "description": "Send a location pin.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "lat",
+          "type": "number",
+          "required": true,
+          "description": "Latitude"
+        },
+        {
+          "name": "lng",
+          "type": "number",
+          "required": true,
+          "description": "Longitude"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false,
+          "description": "Place name"
+        },
+        {
+          "name": "address",
+          "type": "string",
+          "required": false,
+          "description": "Address"
+        }
+      ]
+    },
+    {
+      "name": "send_contact",
+      "category": "messaging",
+      "description": "Send a contact card (vCard).",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "vcard",
+          "type": "string",
+          "required": true,
+          "description": "vCard text"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false,
+          "description": "Display name"
+        }
+      ]
+    },
+    {
+      "name": "send_poll",
+      "category": "messaging",
+      "description": "Send a poll.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "question",
+          "type": "string",
+          "required": true,
+          "description": "Question"
+        },
+        {
+          "name": "options",
+          "type": "array",
+          "required": true,
+          "description": "Answer options"
+        }
+      ]
+    },
+    {
+      "name": "send_reaction",
+      "category": "messaging",
+      "description": "React to a message with an emoji. Send an empty emoji to remove the reaction.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "msg_key",
+          "type": "object",
+          "required": true,
+          "description": "Message key {id, remoteJid, fromMe, participant}"
+        },
+        {
+          "name": "emoji",
+          "type": "string",
+          "required": true,
+          "description": "Emoji"
+        }
+      ]
+    },
+    {
+      "name": "reply_message",
+      "category": "messaging",
+      "description": "Reply to a message with quoted text.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": true,
+          "description": "Reply text"
+        },
+        {
+          "name": "quoted_msg",
+          "type": "object",
+          "required": true,
+          "description": "Quoted message key or id from the message cache"
+        }
+      ]
+    },
+    {
+      "name": "edit_message",
+      "category": "messaging",
+      "description": "Edit a message the account sent.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "msg_key",
+          "type": "object",
+          "required": true,
+          "description": "Message key"
+        },
+        {
+          "name": "new_text",
+          "type": "string",
+          "required": true,
+          "description": "New text"
+        }
+      ]
+    },
+    {
+      "name": "delete_message",
+      "category": "messaging",
+      "description": "Delete a message for everyone.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "msg_key",
+          "type": "object",
+          "required": true,
+          "description": "Message key"
+        }
+      ]
+    },
+    {
+      "name": "forward_message",
+      "category": "messaging",
+      "description": "Forward a cached message to another chat.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Target chat JID"
+        },
+        {
+          "name": "msg",
+          "type": "object",
+          "required": true,
+          "description": "Message key or id from the message cache"
+        }
+      ]
+    },
+    {
+      "name": "send_scheduled",
+      "category": "messaging",
+      "description": "Send a text message later. Runs while the server stays up.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "content",
+          "type": "string",
+          "required": true,
+          "description": "Text to send"
+        },
+        {
+          "name": "timestamp",
+          "type": "number",
+          "required": true,
+          "description": "Unix time in seconds"
+        }
+      ]
+    },
+    {
+      "name": "send_view_once",
+      "category": "messaging",
+      "description": "Send a view-once text or image message.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "content",
+          "type": "object",
+          "required": true,
+          "description": "Message content, for example {text} or {image:{url}, caption}"
+        }
+      ]
+    },
+    {
+      "name": "archive_chat",
+      "category": "chats",
+      "description": "Archive a chat.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    },
+    {
+      "name": "unarchive_chat",
+      "category": "chats",
+      "description": "Unarchive a chat.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    },
+    {
+      "name": "mute_chat",
+      "category": "chats",
+      "description": "Mute a chat for a number of hours, or forever with 0.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "duration",
+          "type": "number",
+          "required": false,
+          "description": "Hours; 0 = forever (default 8)"
+        }
+      ]
+    },
+    {
+      "name": "unmute_chat",
+      "category": "chats",
+      "description": "Unmute a chat.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    },
+    {
+      "name": "mark_read",
+      "category": "chats",
+      "description": "Mark a chat or one message as read.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "msg_key",
+          "type": "object",
+          "required": false,
+          "description": "Message key; all unread inbound messages when omitted"
+        }
+      ]
+    },
+    {
+      "name": "mark_unread",
+      "category": "chats",
+      "description": "Mark a chat as unread.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    },
+    {
+      "name": "pin_chat",
+      "category": "chats",
+      "description": "Pin or unpin a chat.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "pin",
+          "type": "boolean",
+          "required": false,
+          "description": "false to unpin"
+        }
+      ]
+    },
+    {
+      "name": "star_message",
+      "category": "chats",
+      "description": "Star or unstar a message.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "msg_key",
+          "type": "object",
+          "required": true,
+          "description": "Message key"
+        },
+        {
+          "name": "star",
+          "type": "boolean",
+          "required": false,
+          "description": "false to unstar"
+        }
+      ]
+    },
+    {
+      "name": "clear_chat",
+      "category": "chats",
+      "description": "Clear the messages of a chat.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "keep_starred",
+          "type": "boolean",
+          "required": false,
+          "description": "Keep starred messages"
+        }
+      ]
+    },
+    {
+      "name": "delete_chat",
+      "category": "chats",
+      "description": "Delete a chat from the chat list.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    },
+    {
+      "name": "get_chat_list",
+      "category": "queries",
+      "description": "List known chats and groups with the last message preview.",
+      "parameters": []
+    },
+    {
+      "name": "get_messages",
+      "category": "queries",
+      "description": "Get cached messages of a chat, newest last.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "limit",
+          "type": "number",
+          "required": false,
+          "description": "How many messages (default 30)"
+        }
+      ]
+    },
+    {
+      "name": "search_messages",
+      "category": "queries",
+      "description": "Search cached messages by text.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "required": true,
+          "description": "Text to find"
+        },
+        {
+          "name": "jid",
+          "type": "string",
+          "required": false,
+          "description": "Limit to one chat"
+        }
+      ]
+    },
+    {
+      "name": "get_message_by_id",
+      "category": "queries",
+      "description": "Get one cached message by its id.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "msg_id",
+          "type": "string",
+          "required": true,
+          "description": "Message id"
+        }
+      ]
+    },
+    {
+      "name": "fetch_history",
+      "category": "queries",
+      "description": "Ask WhatsApp for older messages of a chat. They arrive asynchronously and join the cache.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "count",
+          "type": "number",
+          "required": false,
+          "description": "How many (default 50)"
+        }
+      ]
+    },
+    {
+      "name": "export_chat",
+      "category": "queries",
+      "description": "Export the cached messages of a chat as JSON text.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "with_media",
+          "type": "boolean",
+          "required": false,
+          "description": "Include media descriptions"
+        }
+      ]
+    },
+    {
+      "name": "check_number",
+      "category": "contacts",
+      "description": "Check if a phone number has a WhatsApp account.",
+      "parameters": [
+        {
+          "name": "phone",
+          "type": "string",
+          "required": true,
+          "description": "Phone number with country code"
+        }
+      ]
+    },
+    {
+      "name": "get_profile",
+      "category": "contacts",
+      "description": "Get the profile info of a contact.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    },
+    {
+      "name": "get_profile_picture",
+      "category": "contacts",
+      "description": "Get the avatar URL of a contact or group.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    },
+    {
+      "name": "block_contact",
+      "category": "contacts",
+      "description": "Block a contact.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    },
+    {
+      "name": "unblock_contact",
+      "category": "contacts",
+      "description": "Unblock a contact.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    },
+    {
+      "name": "find_contact_by_name",
+      "category": "contacts",
+      "description": "Find cached chats whose name matches a text.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Name or part of it"
+        }
+      ]
+    },
+    {
+      "name": "create_group",
+      "category": "groups",
+      "description": "Create a group and add members.",
+      "parameters": [
+        {
+          "name": "subject",
+          "type": "string",
+          "required": true,
+          "description": "Group name"
+        },
+        {
+          "name": "participants",
+          "type": "array",
+          "required": true,
+          "description": "Phone numbers or JIDs"
+        }
+      ]
+    },
+    {
+      "name": "get_group_metadata",
+      "category": "groups",
+      "description": "Get group info and participants.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        }
+      ]
+    },
+    {
+      "name": "add_participants",
+      "category": "groups",
+      "description": "Add members to a group.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        },
+        {
+          "name": "participants",
+          "type": "array",
+          "required": true,
+          "description": "Phone numbers or JIDs"
+        }
+      ]
+    },
+    {
+      "name": "remove_participants",
+      "category": "groups",
+      "description": "Remove members from a group.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        },
+        {
+          "name": "participants",
+          "type": "array",
+          "required": true,
+          "description": "JIDs"
+        }
+      ]
+    },
+    {
+      "name": "promote_participant",
+      "category": "groups",
+      "description": "Make a member a group admin.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        },
+        {
+          "name": "participant",
+          "type": "string",
+          "required": true,
+          "description": "JID or phone"
+        }
+      ]
+    },
+    {
+      "name": "demote_participant",
+      "category": "groups",
+      "description": "Remove admin rights from a member.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        },
+        {
+          "name": "participant",
+          "type": "string",
+          "required": true,
+          "description": "JID or phone"
+        }
+      ]
+    },
+    {
+      "name": "leave_group",
+      "category": "groups",
+      "description": "Leave a group.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        }
+      ]
+    },
+    {
+      "name": "update_group_subject",
+      "category": "groups",
+      "description": "Rename a group (admin only).",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        },
+        {
+          "name": "new_name",
+          "type": "string",
+          "required": true,
+          "description": "New name"
+        }
+      ]
+    },
+    {
+      "name": "update_group_description",
+      "category": "groups",
+      "description": "Change the group description (admin only).",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        },
+        {
+          "name": "desc",
+          "type": "string",
+          "required": true,
+          "description": "New description"
+        }
+      ]
+    },
+    {
+      "name": "get_group_invite_code",
+      "category": "groups",
+      "description": "Get the invite link of a group (admin only).",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        }
+      ]
+    },
+    {
+      "name": "revoke_group_invite",
+      "category": "groups",
+      "description": "Revoke the invite link and get a new one (admin only).",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        }
+      ]
+    },
+    {
+      "name": "join_group",
+      "category": "groups",
+      "description": "Join a group with an invite code or link.",
+      "parameters": [
+        {
+          "name": "invite_code",
+          "type": "string",
+          "required": true,
+          "description": "Invite code or link"
+        }
+      ]
+    },
+    {
+      "name": "set_group_announcement",
+      "category": "groups",
+      "description": "Turn announcement mode on or off (admin only). On = only admins can send messages.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        },
+        {
+          "name": "on",
+          "type": "boolean",
+          "required": true,
+          "description": "true to turn on"
+        }
+      ]
+    },
+    {
+      "name": "set_group_locked",
+      "category": "groups",
+      "description": "Lock or unlock the group settings (admin only).",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        },
+        {
+          "name": "on",
+          "type": "boolean",
+          "required": true,
+          "description": "true to lock"
+        }
+      ]
+    },
+    {
+      "name": "set_member_add_mode",
+      "category": "groups",
+      "description": "Choose who can add members: admins only or all members.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "required": true,
+          "description": "\"admin\" or \"all\""
+        }
+      ]
+    },
+    {
+      "name": "get_pending_join_requests",
+      "category": "groups",
+      "description": "List pending join requests (admin only).",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        }
+      ]
+    },
+    {
+      "name": "approve_join_request",
+      "category": "groups",
+      "description": "Approve a pending join request (admin only).",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Group JID"
+        },
+        {
+          "name": "participant",
+          "type": "string",
+          "required": true,
+          "description": "JID or phone"
+        }
+      ]
+    },
+    {
+      "name": "download_media",
+      "category": "media",
+      "description": "Download the media of a cached message. Small files return a data URL.",
+      "parameters": [
+        {
+          "name": "msg",
+          "type": "object",
+          "required": true,
+          "description": "Message key or id from the cache"
+        }
+      ]
+    },
+    {
+      "name": "update_media_message",
+      "category": "media",
+      "description": "Ask WhatsApp to re-upload cached media so it can be downloaded again.",
+      "parameters": [
+        {
+          "name": "msg",
+          "type": "object",
+          "required": true,
+          "description": "Message key or id from the cache"
+        }
+      ]
+    },
+    {
+      "name": "get_media_type",
+      "category": "media",
+      "description": "Detect the media type of a cached message.",
+      "parameters": [
+        {
+          "name": "msg",
+          "type": "object",
+          "required": true,
+          "description": "Message key or id from the cache"
+        }
+      ]
+    },
+    {
+      "name": "set_presence",
+      "category": "presence",
+      "description": "Set the account online status.",
+      "parameters": [
+        {
+          "name": "state",
+          "type": "string",
+          "required": true,
+          "description": "\"available\" or \"unavailable\""
+        }
+      ]
+    },
+    {
+      "name": "send_typing",
+      "category": "presence",
+      "description": "Show the typing indicator in a chat.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    },
+    {
+      "name": "send_recording",
+      "category": "presence",
+      "description": "Show the recording audio indicator in a chat.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    },
+    {
+      "name": "post_status",
+      "category": "presence",
+      "description": "Post a status update (text or image).",
+      "parameters": [
+        {
+          "name": "content",
+          "type": "object",
+          "required": true,
+          "description": "Status content, for example {text} or {image:{url}, caption}"
+        },
+        {
+          "name": "status_jid_list",
+          "type": "array",
+          "required": false,
+          "description": "JIDs that see the status"
+        }
+      ]
+    },
+    {
+      "name": "get_connection_status",
+      "category": "connection",
+      "description": "Check if the WhatsApp link is connected.",
+      "parameters": []
+    },
+    {
+      "name": "request_pairing_code",
+      "category": "connection",
+      "description": "Ask for a pairing code for a phone number (not linked links only).",
+      "parameters": [
+        {
+          "name": "phone",
+          "type": "string",
+          "required": true,
+          "description": "Phone number with country code"
+        }
+      ]
+    },
+    {
+      "name": "logout",
+      "category": "connection",
+      "description": "Log out the linked device from WhatsApp. The phone must pair again.",
+      "parameters": []
+    },
+    {
+      "name": "get_account_info",
+      "category": "connection",
+      "description": "Get the linked account info.",
+      "parameters": []
+    },
+    {
+      "name": "get_labels",
+      "category": "business",
+      "description": "List the business labels of the account.",
+      "parameters": []
+    },
+    {
+      "name": "add_label",
+      "category": "business",
+      "description": "Add a label to a chat.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true,
+          "description": "Label name or id"
+        }
+      ]
+    },
+    {
+      "name": "get_catalog",
+      "category": "business",
+      "description": "Get the product catalog of a business account.",
+      "parameters": []
+    },
+    {
+      "name": "send_catalog",
+      "category": "business",
+      "description": "Send the product catalog to a chat.",
+      "parameters": [
+        {
+          "name": "jid",
+          "type": "string",
+          "required": true,
+          "description": "Chat JID"
+        }
+      ]
+    }
+  ]
+}

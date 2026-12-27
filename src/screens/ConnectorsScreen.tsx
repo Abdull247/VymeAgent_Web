@@ -4,7 +4,7 @@ import { useStore } from '../store';
 import { BackButton, Sheet, Spinner } from '../components/ui';
 import {
   baseUrlHost,
-  clearSession,
+  forgetConnectorSession,
   getMe,
   getSession,
   listProviders,
@@ -106,7 +106,7 @@ export function ConnectorsScreen() {
     if (!value) return;
     const url = /^https?:\/\//.test(value) ? value : `https://${value}`;
     setBaseUrl(url);
-    clearSession();
+    forgetConnectorSession();
     setLinks([]);
     setLinkCountLoaded(false);
     setSessionLabel(null);
@@ -262,7 +262,7 @@ export function ConnectorsScreen() {
             <button
               type="button"
               onClick={() => {
-                clearSession();
+                forgetConnectorSession();
                 setLinks([]);
                 setLinkCountLoaded(false);
                 setSessionLabel(null);

@@ -4,6 +4,7 @@ import type { AgentMode, AppMode } from '../shared/types.js';
 import { ASSETS_DIR, CUSTOM_PROMPTS_DIR, MEMORY_DIR, VYME_DIR, getWorkspace } from './config.js';
 import { formatSkillsList, getSkill as getRepoSkill } from './skills.js';
 import { formatSubagentsList } from './agents.js';
+import { getConnectorPromptContext } from './connectors.js';
 
 const PROMPTS_DIR = path.join(ASSETS_DIR, 'prompts');
 
@@ -162,6 +163,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
   raw = raw
     .replace(/\{\{VYME_SKILLS\}\}/g, formatSkillsList())
     .replace(/\{\{VYME_SUBAGENTS\}\}/g, formatSubagentsList())
+    .replace(/\{\{VYME_CONNECTORS\}\}/g, getConnectorPromptContext())
     .replace(/\{\{VYME_MEMORY_GLOBAL\}\}/g, memories.global || '(empty)')
     .replace(/\{\{VYME_MEMORY_PROJECT\}\}/g, memories.project || '(empty)')
     .replace(/\{\{VYME_PROJECT_RULES\}\}/g, rules || '(no AGENTS.md or CLAUDE.md in this workspace)')

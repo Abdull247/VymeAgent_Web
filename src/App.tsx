@@ -14,6 +14,7 @@ import { AgentChatsScreen } from './screens/AgentChatsScreen';
 import { Drawer } from './components/Drawer';
 import { Sidebar } from './components/Sidebar';
 import { cn } from './lib/utils';
+import { syncConnectorSession } from './lib/aicode';
 
 function ToastHost() {
   const toasts = useStore((s) => s.toasts);
@@ -65,6 +66,8 @@ export default function App() {
 
   useEffect(() => {
     void init();
+    // Share this browser's connector session with the local agent server on load.
+    void syncConnectorSession(true);
   }, [init]);
 
   useEffect(() => {

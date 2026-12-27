@@ -19,6 +19,10 @@ Memory records cross-project personal preferences and current-project convention
 Workspace project rules outrank general rules. Follow them.
 {{VYME_PROJECT_RULES}}
 
+## Connected accounts
+Built-in connectors linked by the user. WhatsApp tools (`whatsapp_*`) act on the active account below.
+{{VYME_CONNECTORS}}
+
 ## Current context
 - Project root: {{VYME_WORKSPACE}}
 - Runtime: {{VYME_ENVIRONMENT}}

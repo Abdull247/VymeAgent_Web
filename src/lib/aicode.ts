@@ -171,8 +171,60 @@ export function clearSession(): void {
   writeStorage(SESSION_KEY, null);
 }
 
+// The Vyme agent runs on this local server. Share the browser's connector
+// session with it, so the agent can use the built-in WhatsApp tools on the
+// linked account. The server stores it in ~/.vyme/connectors.json.
+let lastSyncedKey = '';
+let lastSyncedAt = 0;
+
+function pushConnectorSession(session: WebSession, force = false): Promise<void> {
+  const baseUrl = getBaseUrl();
+  const key = `${baseUrl}|${session.token}`;
+  const now = Date.now();
+  if (!force && key === lastSyncedKey && now - lastSyncedAt < 30_000) return Promise.resolve();
+  lastSyncedKey = key;
+  lastSyncedAt = now;
+  return fetch('/api/connectors/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      token: session.token,
+      baseUrl,
+      userId: session.userId,
+      deviceFid: session.deviceFid,
+      deviceName: session.deviceName,
+    }),
+  })
+    .then((res) => {
+      if (!res.ok) lastSyncedKey = '';
+    })
+    .catch(() => {
+      lastSyncedKey = '';
+    });
+}
+
+/** Send the stored browser session to the local Vyme server for the agent tools. */
+export async function syncConnectorSession(force = false): Promise<void> {
+  const session = getSession();
+  if (!session) return;
+  await pushConnectorSession(session, force);
+}
+
+/** Forget the session locally and on the local Vyme server. */
+export function forgetConnectorSession(): void {
+  clearSession();
+  lastSyncedKey = '';
+  lastSyncedAt = 0;
+  try {
+    void fetch('/api/connectors/session', { method: 'DELETE' }).catch(() => undefined);
+  } catch {
+    /* ignore */
+  }
+}
+
 function saveSession(session: WebSession): WebSession {
   writeStorage(SESSION_KEY, JSON.stringify(session));
+  void pushConnectorSession(session, true);
   return session;
 }
 
@@ -275,7 +327,10 @@ export async function aicodeRequest<T>(path: string, options: RequestOptions = {
 export async function ensureSession(force = false): Promise<WebSession> {
   if (!force) {
     const existing = getSession();
-    if (existing) return existing;
+    if (existing) {
+      void pushConnectorSession(existing);
+      return existing;
+    }
   } else {
     clearSession();
   }

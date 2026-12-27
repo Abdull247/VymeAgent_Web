@@ -41,6 +41,12 @@ import {
 } from './subagents.js';
 import { getMcpState, removeMcpServer, reloadMcp, saveMcpServer, setMcpToolRegistrar } from './mcp.js';
 import { getSession } from './sessions.js';
+import {
+  callWhatsAppTool,
+  loadWhatsAppToolSpecs,
+  READ_ONLY_WHATSAPP_TOOLS,
+  whatsappToolName,
+} from './connectors.js';
 import { streamLlm, type LlmMessage } from './providers/index.js';
 import { AGENT_TABS, closeTerminalSession, createTerminalSession, nextAgentTabId } from './terminal.js';
 
@@ -2240,7 +2246,50 @@ const manageMcpTool: ToolDef = {
   },
 };
 
+// Built-in connector tools (WhatsApp). They proxy to the AiCode Pro backend with
+// the browser's shared connector session and use the same toolset as the
+// auto-reply agent.
+function whatsappParameters(spec: {
+  parameters: { name: string; type: string; required?: boolean; description?: string }[];
+}): Record<string, unknown> {
+  const properties: Record<string, unknown> = {};
+  const required: string[] = [];
+  for (const param of spec.parameters || []) {
+    if (param.type === 'array') {
+      properties[param.name] = { type: 'array', items: { type: 'string' }, description: param.description || '' };
+    } else if (param.type === 'object') {
+      properties[param.name] = {
+        type: 'object',
+        description: param.description || '',
+        additionalProperties: true,
+      };
+    } else {
+      properties[param.name] = { type: param.type, description: param.description || '' };
+    }
+    if (param.required) required.push(param.name);
+  }
+  return required.length ? { type: 'object', properties, required } : { type: 'object', properties };
+}
+
+const WHATSAPP_TOOLS: ToolDef[] = loadWhatsAppToolSpecs().map((spec) => {
+  const readOnly = READ_ONLY_WHATSAPP_TOOLS.has(spec.name);
+  const connectorToolName = whatsappToolName(spec.name);
+  return {
+    name: connectorToolName,
+    description: `WhatsApp (${spec.category}): ${spec.description}`,
+    permission: readOnly ? 'auto' : 'ask',
+    readOnlySafe: readOnly,
+    parameters: whatsappParameters(spec),
+    async execute(args) {
+      const res = await callWhatsAppTool(spec.name, args);
+      if (!res.ok) return err(res.error || 'The WhatsApp tool failed.', res.code || 'CONNECTOR_TOOL_FAILED');
+      return ok(res.data);
+    },
+  };
+});
+
 const BUILTIN_TOOLS: ToolDef[] = [
+  ...WHATSAPP_TOOLS,
   readFileTool,
   writeFileTool,
   editFileTool,
@@ -2310,6 +2359,12 @@ export function readOnlyBlockReason(toolName: string, args: Record<string, unkno
   if (toolName.startsWith('mcp__')) {
     return `${modeLabel} mode is read-only: MCP tools are blocked because their side effects are unknown.`;
   }
+  if (toolName.startsWith('whatsapp_')) {
+    const connectorTool = TOOLS_BY_NAME.get(toolName);
+    if (!connectorTool?.readOnlySafe) {
+      return `${modeLabel} mode is read-only: ${toolName} changes the WhatsApp account and is blocked. Read-only WhatsApp tools still work.`;
+    }
+  }
   return null;
 }
 
@@ -2361,7 +2416,19 @@ export function catalogWithAvailability(): (Record<string, unknown> & { availabl
   } catch {
     catalog = [];
   }
-  return catalog.map((entry) => ({
+  const connectorCatalog = loadWhatsAppToolSpecs().map((spec) => {
+    const name = whatsappToolName(spec.name);
+    const readOnly = READ_ONLY_WHATSAPP_TOOLS.has(spec.name);
+    return {
+      name,
+      title: `WhatsApp: ${spec.name.replace(/_/g, ' ')}`,
+      description: `${spec.description} Built-in WhatsApp connector (${spec.category}).`,
+      category: 'connectors',
+      permission: readOnly ? 'auto' : 'ask',
+      parameters: spec.parameters,
+    };
+  });
+  return [...catalog, ...connectorCatalog].map((entry) => ({
     ...entry,
     available: TOOLS_BY_NAME.has(String(entry.name)),
   }));
