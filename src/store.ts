@@ -19,7 +19,7 @@ import { deleteJson, getJson, patchJson, postJson, putJson } from './lib/api';
 import { connectWs, onWsClose, onWsEvent, onWsOpen, sendWs } from './lib/ws';
 import { chatPath, connectorsPath, marketplacePath, navigate, parseRoute, savedViewQuery, settingsPath, skillsPath } from './lib/router';
 
-export type MainView = 'chat' | 'editor' | 'terminal' | 'git' | 'projects' | 'skills' | 'marketplace' | 'connectors';
+export type MainView = 'chat' | 'editor' | 'terminal' | 'git' | 'projects' | 'skills' | 'marketplace' | 'connectors' | 'connectorChats';
 
 export interface HealthInfo {
   ok: boolean;
@@ -370,7 +370,7 @@ export const useStore = create<ChatState>((set, get) => {
       set({ settingsOpen: false, view: 'projects', drawerOpen: false });
       return;
     }
-    if (route.name === 'skills' || route.name === 'marketplace' || route.name === 'connectors') {
+    if (route.name === 'skills' || route.name === 'marketplace' || route.name === 'connectors' || route.name === 'connectorChats') {
       set({ settingsOpen: false, view: route.name, drawerOpen: false });
       return;
     }
@@ -453,7 +453,7 @@ export const useStore = create<ChatState>((set, get) => {
         set({ settingsOpen: true, settingsSection: route.section === 'menu' ? 'menu' : route.section, drawerOpen: false });
       } else if (route.name === 'editor' || route.name === 'terminal' || route.name === 'git') {
         set({ settingsOpen: false, view: route.name, drawerOpen: false });
-      } else if (route.name === 'skills' || route.name === 'marketplace' || route.name === 'connectors') {
+      } else if (route.name === 'skills' || route.name === 'marketplace' || route.name === 'connectors' || route.name === 'connectorChats') {
         set({ settingsOpen: false, view: route.name, drawerOpen: false });
       }
     },
@@ -763,6 +763,8 @@ export const useStore = create<ChatState>((set, get) => {
         navigate(marketplacePath());
       } else if (view === 'connectors') {
         navigate(connectorsPath());
+      } else if (view === 'connectorChats') {
+        // The link id lives in the query string; the caller navigates with connectorChatsPath().
       } else {
         navigate('/projects');
       }

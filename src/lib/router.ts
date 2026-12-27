@@ -13,7 +13,8 @@ export type ParsedRoute =
   | { name: 'projects' }
   | { name: 'skills' }
   | { name: 'marketplace' }
-  | { name: 'connectors' };
+  | { name: 'connectors' }
+  | { name: 'connectorChats' };
 
 function safeDecode(value: string): string {
   try {
@@ -36,7 +37,7 @@ export function parseRoute(pathname: string = window.location.pathname): ParsedR
   if (first === 'git') return { name: 'git' };
   if (first === 'projects') return { name: 'projects' };
   if (first === 'skills') return second === 'marketplace' ? { name: 'marketplace' } : { name: 'skills' };
-  if (first === 'connectors') return { name: 'connectors' };
+  if (first === 'connectors') return second === 'chats' ? { name: 'connectorChats' } : { name: 'connectors' };
   return { name: 'root' };
 }
 
@@ -54,6 +55,12 @@ export function skillsPath(): string {
 
 export function connectorsPath(): string {
   return '/connectors';
+}
+
+export function connectorChatsPath(linkId: string, chatId?: string | null): string {
+  const params = new URLSearchParams({ link: linkId });
+  if (chatId) params.set('chat', chatId);
+  return `/connectors/chats?${params.toString()}`;
 }
 
 export function settingsPath(section: string = 'menu'): string {

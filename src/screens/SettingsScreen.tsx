@@ -27,9 +27,9 @@ import {
 import type { HelperModelRef, TokenUsage, VymeConfig, VymeSettings } from '@shared/types';
 import { useStore } from '../store';
 import { getJson, putJson, deleteJson } from '../lib/api';
-import { BackButton, ConfirmDialog, Segmented, Spinner, Toggle } from '../components/ui';
+import { BackButton, ConfirmDialog, Segmented, Sheet, Spinner, Toggle } from '../components/ui';
 import { ProvidersSection } from './settings/ProvidersSection';
-import { SkillsSection } from './settings/SkillsSection';
+import { SkillsScreen } from './SkillsScreen';
 import { SubAgentsSection } from './settings/SubAgentsSection';
 import { McpSection } from './settings/McpSection';
 import { GitHubSection } from './settings/GitHubSection';
@@ -52,12 +52,20 @@ interface PromptFragment {
   content: string;
 }
 
+interface ToolParam {
+  name: string;
+  type?: string;
+  required?: boolean;
+  description?: string;
+}
+
 interface ToolCatalogItem {
   name: string;
   title?: string;
   description?: string;
   category?: string;
   permission?: string;
+  parameters?: ToolParam[];
   available: boolean;
 }
 
@@ -195,7 +203,7 @@ export function SettingsScreen(_props: SettingsScreenProps) {
 
         {section === 'mcp' && <McpSection />}
 
-        {section === 'skills' && <SkillsSection />}
+        {section === 'skills' && <SkillsScreen onBack={() => openSettings('menu')} />}
 
         {section === 'subagents' && <SubAgentsSection />}
 
@@ -807,55 +815,180 @@ function PromptsSection() {
 function ToolsSection() {
   const [items, setItems] = useState<ToolCatalogItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('all');
+  const [selected, setSelected] = useState<ToolCatalogItem | null>(null);
 
   useEffect(() => {
     getJson<ToolCatalogItem[]>('/api/tools')
       .then((res) => setItems(Array.isArray(res) ? res : []))
-      .catch(() => setItems([]))
+      .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(false));
   }, []);
 
+  const categories = useMemo(() => {
+    const seen: string[] = [];
+    for (const tool of items) {
+      const value = tool.category || 'other';
+      if (!seen.includes(value)) seen.push(value);
+    }
+    return ['all', ...seen];
+  }, [items]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return items.filter((t) => !q || t.name.toLowerCase().includes(q) || (t.title || '').toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q));
-  }, [items, query]);
+    return items.filter((t) => {
+      if (category !== 'all' && (t.category || 'other') !== category) return false;
+      if (!q) return true;
+      return (
+        t.name.toLowerCase().includes(q) ||
+        (t.title || '').toLowerCase().includes(q) ||
+        (t.description || '').toLowerCase().includes(q) ||
+        (t.parameters || []).some((p) => p.name.toLowerCase().includes(q))
+      );
+    });
+  }, [items, query, category]);
 
   const availableCount = items.filter((t) => t.available).length;
+  const groups = useMemo(() => {
+    const map = new Map<string, ToolCatalogItem[]>();
+    for (const tool of filtered) {
+      const key = tool.category || 'other';
+      const list = map.get(key) || [];
+      list.push(tool);
+      map.set(key, list);
+    }
+    return [...map.entries()];
+  }, [filtered]);
 
   return (
     <div>
-      <SectionTitle title="Available Tools" subtitle={`${availableCount} of ${items.length} catalog tools are active in the web version.`} />
+      <SectionTitle title="Available Tools" subtitle={`${availableCount} of ${items.length} catalog tools are active. Tap a tool to see its parameters.`} />
       {loading ? (
         <LoadingBlock />
+      ) : error ? (
+        <div className="rounded-[18px] bg-[var(--vyme-surface)] px-5 py-6 text-center">
+          <div className="font-interface text-[15px] text-[var(--vyme-text)]">Could not load the tool catalog</div>
+          <p className="mt-1 font-sans-app text-[13px] text-[var(--vyme-muted)]">{error}</p>
+        </div>
       ) : (
         <>
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tools" className={cn(inputCls, 'mb-3')} />
-          <div className="space-y-2">
-            {filtered.map((t) => (
-              <div
-                key={t.name}
-                className={cn('rounded-[16px] bg-[var(--vyme-surface)] px-4 py-3.5', !t.available && 'opacity-55')}
+          <div className="mb-3 flex flex-wrap gap-1.5">
+            {categories.map((value) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setCategory(value)}
+                className={cn(
+                  'rounded-full px-3 py-1.5 font-interface text-[12.5px] capitalize transition-colors',
+                  category === value
+                    ? 'bg-[var(--vyme-text)] font-medium text-[var(--vyme-bg)]'
+                    : 'bg-white/[0.06] text-[var(--vyme-muted)] hover:text-[var(--vyme-text)]',
+                )}
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono-app text-[13px] text-[var(--vyme-text)]">{t.name}</span>
-                  {t.category && <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-interface text-[11px] text-[var(--vyme-text-2)]">{t.category}</span>}
-                  {t.permission && <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-interface text-[11px] text-[var(--vyme-muted)]">{t.permission}</span>}
-                  <span className="flex-1" />
-                  {t.available ? (
-                    <span className="rounded-full bg-[#4ade80]/15 px-2.5 py-0.5 font-interface text-[11px] text-[#4ade80]">Available</span>
-                  ) : (
-                    <span className="rounded-full bg-white/[0.07] px-2.5 py-0.5 font-interface text-[11px] text-[var(--vyme-muted)]">Not in web v1</span>
-                  )}
+                {value === 'all' ? `All (${items.length})` : `${value} (${items.filter((t) => (t.category || 'other') === value).length})`}
+              </button>
+            ))}
+          </div>
+
+          <div className="space-y-5">
+            {groups.map(([groupName, list]) => (
+              <div key={groupName}>
+                <div className="mb-2 px-1 font-interface text-[12px] font-semibold uppercase tracking-wider text-[var(--vyme-muted)]">{groupName}</div>
+                <div className="space-y-[3px]">
+                  {list.map((t) => (
+                    <button
+                      key={t.name}
+                      type="button"
+                      onClick={() => setSelected(t)}
+                      className={cn(
+                        'settings-item flex w-full items-center gap-3 rounded-[16px] bg-[var(--vyme-surface)] px-4 py-3 text-left transition hover:bg-[var(--vyme-surface-2)]',
+                        !t.available && 'opacity-55',
+                      )}
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-white/[0.07] text-[var(--vyme-text-2)]">
+                        <Wrench size={17} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-2">
+                          <span className="truncate font-mono-app text-[13px] text-[var(--vyme-text)]">{t.name}</span>
+                          {t.permission && (
+                            <span className="shrink-0 rounded-full bg-white/[0.07] px-2 py-0.5 font-interface text-[10.5px] text-[var(--vyme-muted)]">{t.permission}</span>
+                          )}
+                        </span>
+                        <span className="mt-0.5 block truncate font-sans-app text-[12.5px] text-[var(--vyme-muted)]">{t.title || t.description}</span>
+                      </span>
+                      {t.available ? (
+                        <span className="shrink-0 rounded-full bg-[#4ade80]/15 px-2.5 py-0.5 font-interface text-[11px] text-[#4ade80]">Available</span>
+                      ) : (
+                        <span className="shrink-0 rounded-full bg-white/[0.07] px-2.5 py-0.5 font-interface text-[11px] text-[var(--vyme-muted)]">Off</span>
+                      )}
+                    </button>
+                  ))}
                 </div>
-                <div className="mt-1.5 font-sans-app text-[13.5px] leading-relaxed text-[var(--vyme-text-2)]">{t.title || t.description}</div>
-                {t.title && t.description && <div className="mt-1 font-sans-app text-[12.5px] leading-relaxed text-[var(--vyme-muted)]">{t.description}</div>}
               </div>
             ))}
             {filtered.length === 0 && <div className="py-8 text-center font-sans-app text-[13px] text-[var(--vyme-muted)]">No tools match.</div>}
           </div>
         </>
       )}
+
+      <Sheet open={Boolean(selected)} onClose={() => setSelected(null)} title={selected ? selected.title || selected.name : undefined}>
+        {selected && (
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono-app text-[13.5px] text-[var(--vyme-text)]">{selected.name}</span>
+              {selected.category && (
+                <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-interface text-[11px] text-[var(--vyme-text-2)]">{selected.category}</span>
+              )}
+              {selected.permission && (
+                <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-interface text-[11px] text-[var(--vyme-muted)]">Asks first: {selected.permission}</span>
+              )}
+              <span className="flex-1" />
+              {selected.available ? (
+                <span className="rounded-full bg-[#4ade80]/15 px-2.5 py-0.5 font-interface text-[11px] text-[#4ade80]">Available</span>
+              ) : (
+                <span className="rounded-full bg-white/[0.07] px-2.5 py-0.5 font-interface text-[11px] text-[var(--vyme-muted)]">Not in web v1</span>
+              )}
+            </div>
+            {selected.description && (
+              <p className="mt-3 font-sans-app text-[13.5px] leading-relaxed text-[var(--vyme-text-2)]">{selected.description}</p>
+            )}
+
+            <div className="mt-4">
+              <div className="mb-2 font-interface text-[12px] font-semibold uppercase tracking-wider text-[var(--vyme-muted)]">
+                Parameters{(selected.parameters || []).length > 0 ? ` (${(selected.parameters || []).length})` : ''}
+              </div>
+              {(selected.parameters || []).length === 0 ? (
+                <div className="rounded-[14px] border border-dashed border-[var(--vyme-border)] px-4 py-3 font-sans-app text-[13px] text-[var(--vyme-muted)]">
+                  This tool takes no parameters.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {(selected.parameters || []).map((param) => (
+                    <div key={param.name} className="rounded-[14px] bg-white/[0.04] px-3.5 py-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-app text-[12.5px] text-[var(--vyme-text)]">{param.name}</span>
+                        <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-interface text-[10.5px] text-[var(--vyme-muted)]">{param.type || 'any'}</span>
+                        {param.required ? (
+                          <span className="rounded-full bg-[#fbbf24]/15 px-2 py-0.5 font-interface text-[10.5px] text-[#fbbf24]">Required</span>
+                        ) : (
+                          <span className="rounded-full bg-white/[0.05] px-2 py-0.5 font-interface text-[10.5px] text-[var(--vyme-subtle)]">Optional</span>
+                        )}
+                      </div>
+                      {param.description && (
+                        <div className="mt-1 font-sans-app text-[12.5px] leading-relaxed text-[var(--vyme-muted)]">{param.description}</div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </Sheet>
     </div>
   );
 }

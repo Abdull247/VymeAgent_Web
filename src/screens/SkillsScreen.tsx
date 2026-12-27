@@ -12,7 +12,7 @@ import { cn } from '../lib/utils';
  * the title and a plus icon. The plus icon opens a bottom sheet with the add
  * methods (manual, file, marketplace), exactly like the Android app.
  */
-export function SkillsScreen() {
+export function SkillsScreen({ onBack }: { onBack?: () => void } = {}) {
   const setView = useStore((s) => s.setView);
   const showToast = useStore((s) => s.showToast);
 
@@ -53,7 +53,7 @@ export function SkillsScreen() {
     <div className="absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-[var(--vyme-bg)]">
       <div className="mx-auto min-h-full w-full max-w-[680px] px-4 pt-3 pb-16">
         <div className="flex items-center gap-2">
-          <BackButton onClick={() => setView('chat')} />
+          <BackButton onClick={() => (onBack ? onBack() : setView('chat'))} />
           <h1 className="min-w-0 flex-1 truncate font-serif-app text-[29px] font-semibold leading-none tracking-tight">Skills</h1>
           <button
             type="button"

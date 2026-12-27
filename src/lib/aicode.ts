@@ -204,7 +204,7 @@ function describeBrowser(): string {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST' | 'DELETE';
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
   token?: string;
   signal?: AbortSignal;
@@ -392,6 +392,131 @@ export function deleteWhatsAppLink(id: string): Promise<{ ok: boolean }> {
   return sessionRequest<{ ok: boolean }>(`/api/connectors/whatsapp/links/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
+}
+
+// ---------------- connector catalog, agent tools, settings and chats ----------------
+
+export interface ConnectorCatalogEntry {
+  id: string;
+  name: string;
+  description?: string;
+  library?: string;
+  status?: string;
+  features?: string[];
+  tools?: string[];
+}
+
+export interface ConnectorCatalog {
+  version: number;
+  connectors: ConnectorCatalogEntry[];
+}
+
+export interface WhatsAppToolParameter {
+  name: string;
+  type?: string;
+  required?: boolean;
+  description?: string;
+}
+
+export interface WhatsAppToolInfo {
+  name: string;
+  category?: string;
+  description?: string;
+  parameters?: WhatsAppToolParameter[];
+}
+
+export type AutoReplyScope = 'dm' | 'groups' | 'all';
+
+export interface ConnectorSettings {
+  autoReply: boolean;
+  replyTo: AutoReplyScope;
+  model: string;
+  fallbackModels: string[];
+  systemPrompt: string;
+  allowedTools: string[];
+  workspace: string;
+  historyLimit: number;
+  replyDelayMs: number;
+  ignorePrefix: string;
+}
+
+export interface ConnectorSettingsResponse {
+  linkId: string;
+  settings: ConnectorSettings;
+  updatedAt?: string | null;
+  defaults: { model: string; llmConfigured: boolean; maxHistory: number };
+  tools: WhatsAppToolInfo[];
+}
+
+export interface AgentChat {
+  id: string;
+  linkId: string;
+  jid: string;
+  name?: string | null;
+  isGroup: boolean;
+  lastMessageAt: string;
+  lastMessagePreview?: string | null;
+  messageCount: number;
+  createdAt: string;
+}
+
+export interface AgentMessage {
+  id: string;
+  chatId: string;
+  direction: 'in' | 'out';
+  senderJid?: string | null;
+  senderName?: string | null;
+  text: string;
+  createdAt: string;
+}
+
+export function getConnectorCatalog(signal?: AbortSignal): Promise<ConnectorCatalog> {
+  return aicodeRequest<ConnectorCatalog>('/api/connectors/catalog', { signal });
+}
+
+export function listWhatsAppTools(): Promise<WhatsAppToolInfo[]> {
+  return aicodeRequest<{ tools?: WhatsAppToolInfo[] }>('/api/connectors/whatsapp/tools').then((res) => res.tools || []);
+}
+
+export function getWhatsAppSettings(linkId: string): Promise<ConnectorSettingsResponse> {
+  return sessionRequest<ConnectorSettingsResponse>(`/api/connectors/whatsapp/links/${encodeURIComponent(linkId)}/settings`);
+}
+
+export function saveWhatsAppSettings(
+  linkId: string,
+  settings: Partial<ConnectorSettings>,
+): Promise<ConnectorSettingsResponse> {
+  return sessionRequest<ConnectorSettingsResponse>(`/api/connectors/whatsapp/links/${encodeURIComponent(linkId)}/settings`, {
+    method: 'PUT',
+    body: settings,
+  });
+}
+
+export function listWhatsAppAgentChats(linkId: string): Promise<AgentChat[]> {
+  return sessionRequest<{ chats?: AgentChat[] }>(
+    `/api/connectors/whatsapp/links/${encodeURIComponent(linkId)}/agent-chats`,
+  ).then((res) => res.chats || []);
+}
+
+export function getWhatsAppAgentChatMessages(
+  linkId: string,
+  chatId: string,
+  limit = 200,
+): Promise<{ chat: AgentChat; messages: AgentMessage[] }> {
+  return sessionRequest<{ chat: AgentChat; messages: AgentMessage[] }>(
+    `/api/connectors/whatsapp/links/${encodeURIComponent(linkId)}/agent-chats/${encodeURIComponent(chatId)}/messages?limit=${limit}`,
+  );
+}
+
+export function runWhatsAppTool(
+  linkId: string,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<{ tool: string; result: unknown }> {
+  return sessionRequest<{ tool: string; result: unknown }>(
+    `/api/connectors/whatsapp/links/${encodeURIComponent(linkId)}/tools/${encodeURIComponent(tool)}`,
+    { method: 'POST', body: args, timeoutMs: 60_000 },
+  );
 }
 
 export function linkStatusLabel(

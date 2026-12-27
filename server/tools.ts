@@ -16,6 +16,7 @@ import type {
   VymeConfig,
 } from '../shared/types.js';
 import {
+  ASSETS_DIR,
   MEMORY_DIR,
   TOOL_OUTPUT_DIR,
   VYME_DIR,
@@ -2352,7 +2353,8 @@ export function buildToolDefs(selected: string[] | null = null): { name: string;
 }
 
 export function catalogWithAvailability(): (Record<string, unknown> & { available: boolean })[] {
-  const catalogFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'assets', 'tools_catalog.json');
+  // ASSETS_DIR is dist/assets in a built package and server/assets in dev.
+  const catalogFile = path.join(ASSETS_DIR, 'tools_catalog.json');
   let catalog: Record<string, unknown>[] = [];
   try {
     catalog = JSON.parse(fs.readFileSync(catalogFile, 'utf8'));

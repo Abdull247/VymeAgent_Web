@@ -10,6 +10,7 @@ import { SettingsScreen } from './screens/SettingsScreen';
 import { SkillsScreen } from './screens/SkillsScreen';
 import { MarketplaceScreen } from './screens/MarketplaceScreen';
 import { ConnectorsScreen } from './screens/ConnectorsScreen';
+import { AgentChatsScreen } from './screens/AgentChatsScreen';
 import { Drawer } from './components/Drawer';
 import { Sidebar } from './components/Sidebar';
 import { cn } from './lib/utils';
@@ -89,6 +90,7 @@ export default function App() {
         {view === 'skills' && <SkillsScreen />}
         {view === 'marketplace' && <MarketplaceScreen />}
         {view === 'connectors' && <ConnectorsScreen />}
+        {view === 'connectorChats' && <AgentChatsScreen />}
         <SettingsScreen />
       </main>
       <Drawer />

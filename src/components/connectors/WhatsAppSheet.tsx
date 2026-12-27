@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import QRCode from 'react-qr-code';
-import { Check, KeyRound, LogOut, QrCode, RefreshCw, Unplug } from 'lucide-react';
+import { Check, KeyRound, LogOut, QrCode, RefreshCw, Settings2, Unplug } from 'lucide-react';
 import { useStore } from '../../store';
 import { ConfirmDialog, Sheet, Spinner } from '../ui';
+import { ConnectorSettingsSheet } from './ConnectorSettingsSheet';
+import { connectorChatsPath, navigate } from '../../lib/router';
 import {
   clearSession,
   connectWhatsAppLink,
@@ -194,6 +196,7 @@ export function WhatsAppSheet({
   const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [mode, setMode] = useState<LinkMode>('qr');
   const [phone, setPhone] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const publish = useCallback(
     (next: WhatsAppLink[]) => {
@@ -233,6 +236,7 @@ export function WhatsAppSheet({
     setLinks([]);
     setMode('qr');
     setPhone('');
+    setSettingsOpen(false);
     void loadLinks();
   }, [open, loadLinks]);
 
@@ -336,6 +340,7 @@ export function WhatsAppSheet({
   };
 
   return (
+    <>
     <Sheet open={open} onClose={onClose} title="WhatsApp">
       {loading ? (
         <div className="flex flex-col items-center gap-3 py-12 text-[var(--vyme-muted)]">
@@ -509,6 +514,13 @@ export function WhatsAppSheet({
               <LogOut size={14} /> Unlink
             </button>
           </div>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-white px-4 py-2.5 font-interface text-[14px] font-medium text-black transition hover:bg-white/90"
+          >
+            <Settings2 size={16} /> Connector settings
+          </button>
           {error && <p className="mt-3 font-sans-app text-[12.5px] text-[#fca5a5]">{error}</p>}
         </div>
       ) : (
@@ -559,5 +571,18 @@ export function WhatsAppSheet({
         }}
       />
     </Sheet>
+    <ConnectorSettingsSheet
+      open={settingsOpen && Boolean(active && active.status === 'linked')}
+      link={active}
+      onClose={() => setSettingsOpen(false)}
+      onOpenChats={() => {
+        if (!active) return;
+        setSettingsOpen(false);
+        onClose();
+        useStore.getState().setView('connectorChats');
+        navigate(connectorChatsPath(active.id));
+      }}
+    />
+    </>
   );
 }
