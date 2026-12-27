@@ -16,7 +16,25 @@ interface FormState {
   requiredTools: string;
 }
 
-export function SkillsSection() {
+interface SkillsSectionProps {
+  /** Bump to open the editor for a new skill (the mobile app's add sheet does this). */
+  addNonce?: number;
+  /** Bump to reload the list, e.g. after the add sheet imported a file. */
+  refreshNonce?: number;
+  /** Hide the "New skill" / "Import" buttons when the page top bar owns the add flow. */
+  hideAddActions?: boolean;
+  /** Hide the big section heading when the page top bar shows the title. */
+  hideTitle?: boolean;
+  initialScope?: 'global' | 'project';
+}
+
+export function SkillsSection({
+  addNonce = 0,
+  refreshNonce = 0,
+  hideAddActions = false,
+  hideTitle = false,
+  initialScope = 'global',
+}: SkillsSectionProps = {}) {
   const showToast = useStore((s) => s.showToast);
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,7 +58,8 @@ export function SkillsSection() {
     void load();
   }, [load]);
 
-  const startNew = () => setForm({ originalName: null, scope: 'global', name: '', description: '', instructions: '', requiredTools: '' });
+  const startNew = (scope: 'global' | 'project' = initialScope) =>
+    setForm({ originalName: null, scope, name: '', description: '', instructions: '', requiredTools: '' });
   const startEdit = (s: SkillEntry) =>
     setForm({
       originalName: s.name,
@@ -50,6 +69,20 @@ export function SkillsSection() {
       instructions: s.instructions,
       requiredTools: s.requiredTools.join(', '),
     });
+
+  const lastAddNonce = useRef(0);
+
+  useEffect(() => {
+    if (!addNonce || addNonce === lastAddNonce.current) return;
+    lastAddNonce.current = addNonce;
+    startNew(initialScope);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addNonce, initialScope]);
+
+  useEffect(() => {
+    if (!refreshNonce) return;
+    void load();
+  }, [refreshNonce, load]);
 
   const save = async () => {
     if (!form) return;
@@ -170,11 +203,14 @@ export function SkillsSection() {
 
   return (
     <div>
-      <SectionTitle title="Skills" subtitle="Instruction playbooks stored in ~/.vyme/skills and <project>/.vyme/skills. Enabled skills are listed to the agent; it loads the body with loadSkill." />
-      <div className="mb-4 flex flex-wrap gap-2">
+      {!hideTitle && (
+        <SectionTitle title="Skills" subtitle="Instruction playbooks stored in ~/.vyme/skills and <project>/.vyme/skills. Enabled skills are listed to the agent; it loads the body with loadSkill." />
+      )}
+      {!hideAddActions && (
+        <div className="mb-4 flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={startNew}
+          onClick={() => startNew('global')}
           className="inline-flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 font-interface text-[13px] font-medium text-black transition hover:bg-white/90"
         >
           <Plus size={14} /> New skill
@@ -197,7 +233,8 @@ export function SkillsSection() {
             e.target.value = '';
           }}
         />
-      </div>
+        </div>
+      )}
 
       {loading ? (
         <LoadingBlock />

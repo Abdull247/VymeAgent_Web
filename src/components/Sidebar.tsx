@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   Archive,
+  Book,
   Check,
   ChevronDown,
   Code2,
@@ -27,7 +28,7 @@ import { ConfirmDialog, Sheet } from './ui';
 import { cn, timeAgo } from '../lib/utils';
 import { getJson } from '../lib/api';
 
-type InfoSheet = 'projects' | 'connectors' | 'environments' | null;
+type InfoSheet = 'projects' | 'environments' | null;
 
 interface MenuAnchor {
   session: ChatSession;
@@ -196,7 +197,14 @@ export function SidebarPanel({ compact = false, onNavigate }: { compact?: boolea
         {/* Workspace views */}
         <nav className="shrink-0 px-2 pt-3">
           <NavRow compact={compact} icon={<Folder size={16} strokeWidth={1.8} />} label="Projects" onClick={() => setInfoSheet('projects')} />
-          <NavRow compact={compact} icon={<LayoutGrid size={16} strokeWidth={1.8} />} label="Connectors" onClick={() => setInfoSheet('connectors')} />
+          <NavRow compact={compact} icon={<Book size={16} strokeWidth={1.8} />} label="Skills" active={(view === 'skills' || view === 'marketplace') && !settingsOpen} onClick={() => go(() => setView('skills'))} />
+          <NavRow
+            compact={compact}
+            icon={<LayoutGrid size={16} strokeWidth={1.8} />}
+            label="Connectors"
+            active={view === 'connectors' && !settingsOpen}
+            onClick={() => go(() => setView('connectors'))}
+          />
           <NavRow
             compact={compact}
             icon={<Server size={16} strokeWidth={1.8} />}
@@ -505,12 +513,6 @@ export function SidebarPanel({ compact = false, onNavigate }: { compact?: boolea
           setDeleteWorkspaceTarget(null);
         }}
       />
-
-      <Sheet open={infoSheet === 'connectors'} onClose={() => setInfoSheet(null)} title="Connectors">
-        <div className="py-2 font-sans-app text-[14px] leading-relaxed text-[var(--vyme-text-2)]">
-          Connectors (MCP servers and external integrations) are not available in this first web version yet. The agent already has local tools for files, search, shell commands, a background terminal and the web.
-        </div>
-      </Sheet>
 
       <Sheet open={infoSheet === 'environments'} onClose={() => setInfoSheet(null)} title="Environments">
         <div className="space-y-2">

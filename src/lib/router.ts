@@ -10,7 +10,10 @@ export type ParsedRoute =
   | { name: 'editor' }
   | { name: 'terminal' }
   | { name: 'git' }
-  | { name: 'projects' };
+  | { name: 'projects' }
+  | { name: 'skills' }
+  | { name: 'marketplace' }
+  | { name: 'connectors' };
 
 function safeDecode(value: string): string {
   try {
@@ -32,11 +35,25 @@ export function parseRoute(pathname: string = window.location.pathname): ParsedR
   if (first === 'terminal') return { name: 'terminal' };
   if (first === 'git') return { name: 'git' };
   if (first === 'projects') return { name: 'projects' };
+  if (first === 'skills') return second === 'marketplace' ? { name: 'marketplace' } : { name: 'skills' };
+  if (first === 'connectors') return { name: 'connectors' };
   return { name: 'root' };
 }
 
 export function chatPath(sessionId?: string | null): string {
   return sessionId ? `/chat/${encodeURIComponent(sessionId)}` : '/chat';
+}
+
+export function marketplacePath(): string {
+  return '/skills/marketplace';
+}
+
+export function skillsPath(): string {
+  return '/skills';
+}
+
+export function connectorsPath(): string {
+  return '/connectors';
 }
 
 export function settingsPath(section: string = 'menu'): string {

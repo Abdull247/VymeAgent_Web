@@ -17,9 +17,9 @@ import type {
 } from '@shared/types';
 import { deleteJson, getJson, patchJson, postJson, putJson } from './lib/api';
 import { connectWs, onWsClose, onWsEvent, onWsOpen, sendWs } from './lib/ws';
-import { chatPath, navigate, parseRoute, savedViewQuery, settingsPath } from './lib/router';
+import { chatPath, connectorsPath, marketplacePath, navigate, parseRoute, savedViewQuery, settingsPath, skillsPath } from './lib/router';
 
-export type MainView = 'chat' | 'editor' | 'terminal' | 'git' | 'projects';
+export type MainView = 'chat' | 'editor' | 'terminal' | 'git' | 'projects' | 'skills' | 'marketplace' | 'connectors';
 
 export interface HealthInfo {
   ok: boolean;
@@ -370,6 +370,10 @@ export const useStore = create<ChatState>((set, get) => {
       set({ settingsOpen: false, view: 'projects', drawerOpen: false });
       return;
     }
+    if (route.name === 'skills' || route.name === 'marketplace' || route.name === 'connectors') {
+      set({ settingsOpen: false, view: route.name, drawerOpen: false });
+      return;
+    }
     set({ settingsOpen: false, view: 'chat', drawerOpen: false });
     if (route.name === 'chat' && route.sessionId) {
       if (route.sessionId !== state.activeSessionId) void get().selectSession(route.sessionId, { updateUrl: false });
@@ -448,6 +452,8 @@ export const useStore = create<ChatState>((set, get) => {
       if (route.name === 'settings') {
         set({ settingsOpen: true, settingsSection: route.section === 'menu' ? 'menu' : route.section, drawerOpen: false });
       } else if (route.name === 'editor' || route.name === 'terminal' || route.name === 'git') {
+        set({ settingsOpen: false, view: route.name, drawerOpen: false });
+      } else if (route.name === 'skills' || route.name === 'marketplace' || route.name === 'connectors') {
         set({ settingsOpen: false, view: route.name, drawerOpen: false });
       }
     },
@@ -751,6 +757,12 @@ export const useStore = create<ChatState>((set, get) => {
         navigate(chatPath(state.activeSessionId));
       } else if (view === 'editor' || view === 'terminal' || view === 'git') {
         navigate(`/${view}${savedViewQuery(`/${view}`)}`);
+      } else if (view === 'skills') {
+        navigate(skillsPath());
+      } else if (view === 'marketplace') {
+        navigate(marketplacePath());
+      } else if (view === 'connectors') {
+        navigate(connectorsPath());
       } else {
         navigate('/projects');
       }
