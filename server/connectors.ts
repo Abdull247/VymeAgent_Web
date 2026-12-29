@@ -38,6 +38,25 @@ export interface WhatsAppLinkInfo {
   linkedAt?: string | null;
 }
 
+export interface YouTubeAccountInfo {
+  id: string;
+  provider: string;
+  channelId?: string | null;
+  title?: string | null;
+  handle?: string | null;
+  email?: string | null;
+  avatarUrl?: string | null;
+  status: string;
+  grantedScopes?: string[];
+  isDefault?: boolean;
+  lastError?: string | null;
+  uploadsPlaylistId?: string | null;
+  connectedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  url?: string | null;
+}
+
 export interface ConnectorState {
   configured: boolean;
   baseUrl: string;
@@ -45,23 +64,27 @@ export interface ConnectorState {
   links: WhatsAppLinkInfo[];
   activeLink: WhatsAppLinkInfo | null;
   error: string | null;
+  youtubeAccounts: YouTubeAccountInfo[];
+  activeYouTubeAccount: YouTubeAccountInfo | null;
+  youtubeError: string | null;
 }
 
-interface WhatsAppToolSpec {
+export interface ConnectorToolSpec {
   name: string;
   category: string;
   description: string;
   parameters: { name: string; type: string; required?: boolean; description?: string }[];
 }
 
-interface WhatsAppToolFile {
+interface ConnectorToolFile {
   version: number;
   connector: { id: string; name: string };
-  tools: WhatsAppToolSpec[];
+  tools: ConnectorToolSpec[];
 }
 
 let cachedState: { state: ConnectorState; at: number } | null = null;
-let toolSpecsCache: WhatsAppToolSpec[] | null = null;
+let whatsappToolSpecsCache: ConnectorToolSpec[] | null = null;
+let youtubeToolSpecsCache: ConnectorToolSpec[] | null = null;
 
 function emptyState(error: string | null = null): ConnectorState {
   return {
@@ -70,6 +93,9 @@ function emptyState(error: string | null = null): ConnectorState {
     links: [],
     activeLink: null,
     error,
+    youtubeAccounts: [],
+    activeYouTubeAccount: null,
+    youtubeError: null,
   };
 }
 
@@ -154,16 +180,24 @@ export function publicConnectorSession(): Record<string, unknown> {
   };
 }
 
-export function loadWhatsAppToolSpecs(): WhatsAppToolSpec[] {
-  if (toolSpecsCache) return toolSpecsCache;
+function loadToolSpecFile(fileName: string): ConnectorToolSpec[] {
   try {
-    const file = path.join(ASSETS_DIR, 'whatsapp_tools.json');
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as WhatsAppToolFile;
-    toolSpecsCache = Array.isArray(parsed.tools) ? parsed.tools : [];
+    const file = path.join(ASSETS_DIR, fileName);
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as ConnectorToolFile;
+    return Array.isArray(parsed.tools) ? parsed.tools : [];
   } catch {
-    toolSpecsCache = [];
+    return [];
   }
-  return toolSpecsCache;
+}
+
+export function loadWhatsAppToolSpecs(): ConnectorToolSpec[] {
+  if (!whatsappToolSpecsCache) whatsappToolSpecsCache = loadToolSpecFile('whatsapp_tools.json');
+  return whatsappToolSpecsCache;
+}
+
+export function loadYouTubeToolSpecs(): ConnectorToolSpec[] {
+  if (!youtubeToolSpecsCache) youtubeToolSpecsCache = loadToolSpecFile('youtube_tools.json');
+  return youtubeToolSpecsCache;
 }
 
 export const READ_ONLY_WHATSAPP_TOOLS = new Set([
@@ -189,6 +223,34 @@ export const READ_ONLY_WHATSAPP_TOOLS = new Set([
 
 export function whatsappToolName(raw: string): string {
   return `whatsapp_${raw}`;
+}
+
+export const READ_ONLY_YOUTUBE_TOOLS = new Set([
+  'get_account_info',
+  'get_channel',
+  'get_channel_analytics',
+  'get_video_analytics',
+  'list_videos',
+  'get_video',
+  'search_videos',
+  'list_playlists',
+  'list_playlist_items',
+  'list_comments',
+  'list_live_broadcasts',
+]);
+
+export function youtubeToolName(raw: string): string {
+  return `youtube_${raw}`;
+}
+
+function pickActiveYouTubeAccount(accounts: YouTubeAccountInfo[]): YouTubeAccountInfo | null {
+  return (
+    accounts.find((account) => account.isDefault && account.status === 'connected') ||
+    accounts.find((account) => account.status === 'connected') ||
+    accounts.find((account) => account.isDefault) ||
+    accounts[0] ||
+    null
+  );
 }
 
 function pickActiveLink(links: WhatsAppLinkInfo[]): WhatsAppLinkInfo | null {
@@ -220,7 +282,7 @@ async function connectorRequest<T>(
   const session = getConnectorSession();
   if (!session) {
     throw new ConnectorApiError(
-      'No connector session is shared with the agent yet. Open Connectors in the sidebar, link the WhatsApp account once, then try again.',
+      'No connector session is shared with the agent yet. Open Connectors in the sidebar, link an account once, then try again.',
       'CONNECTOR_NOT_CONFIGURED',
       0,
     );
@@ -288,15 +350,34 @@ export async function refreshConnectorState(force = true): Promise<ConnectorStat
     return state;
   }
   try {
-    const data = await connectorRequest<{ links?: WhatsAppLinkInfo[] }>('/whatsapp/links', { timeoutMs: 15000 });
-    const links = Array.isArray(data?.links) ? data.links : [];
+    const [waResult, ytResult] = await Promise.allSettled([
+      connectorRequest<{ links?: WhatsAppLinkInfo[] }>('/whatsapp/links', { timeoutMs: 15000 }),
+      connectorRequest<{ accounts?: YouTubeAccountInfo[] }>('/youtube/accounts', { timeoutMs: 15000 }),
+    ]);
+    const links =
+      waResult.status === 'fulfilled' && Array.isArray(waResult.value?.links) ? waResult.value.links : [];
+    const error =
+      waResult.status === 'rejected' ? (waResult.reason as Error).message || 'Could not read WhatsApp links.' : null;
+    const youtubeAccounts =
+      ytResult.status === 'fulfilled' && Array.isArray(ytResult.value?.accounts) ? ytResult.value.accounts : [];
+    let youtubeError: string | null = null;
+    if (ytResult.status === 'rejected') {
+      const reason = ytResult.reason as ConnectorApiError;
+      youtubeError =
+        reason?.status === 404
+          ? 'The YouTube connector is not available on the server yet.'
+          : reason?.message || 'Could not read YouTube accounts.';
+    }
     const state: ConnectorState = {
       configured: true,
       baseUrl: getConnectorSession()?.baseUrl || DEFAULT_CONNECTOR_BASE_URL,
       updatedAt: new Date().toISOString(),
       links,
       activeLink: pickActiveLink(links),
-      error: null,
+      error,
+      youtubeAccounts,
+      activeYouTubeAccount: pickActiveYouTubeAccount(youtubeAccounts),
+      youtubeError,
     };
     cachedState = { state, at: Date.now() };
     return state;
@@ -318,26 +399,41 @@ export function getConnectorPromptContext(): string {
   if (!session) {
     return [
       '- No connector session is shared with this agent yet.',
-      '- Connectors (WhatsApp) are built into Vyme. If the user asks to use WhatsApp, tell them to open Connectors in the sidebar and link their account once. The browser then shares the session with this agent automatically.',
+      '- Connectors (WhatsApp and YouTube) are built into Vyme. If the user asks to use WhatsApp or YouTube, tell them to open Connectors in the sidebar and link their account once. The browser then shares the session with this agent automatically.',
     ].join('\n');
   }
   const state = getConnectorState();
-  if (state.error) {
-    return `- Connector server: ${session.baseUrl}\n- Could not read linked accounts: ${state.error}`;
-  }
-  if (state.links.length === 0) {
-    return [
-      `- Connector server: ${session.baseUrl}`,
-      '- WhatsApp: no linked account yet. The user can link one from Connectors in the sidebar.',
-    ].join('\n');
-  }
   const lines = [`- Connector server: ${session.baseUrl}`];
-  for (const link of state.links) {
-    const phone = link.phoneNumber ? `+${link.phoneNumber}` : link.jid || 'linked device';
-    const connected = link.connected ? 'socket open' : 'socket closed';
-    const active = state.activeLink && state.activeLink.id === link.id ? ' · used by the whatsapp_* tools' : '';
-    lines.push(`- WhatsApp: ${phone} · status ${link.status} · ${connected}${active}`);
+
+  if (state.error) {
+    lines.push(`- WhatsApp: could not read linked accounts: ${state.error}`);
+  } else if (state.links.length === 0) {
+    lines.push('- WhatsApp: no linked account yet. The user can link one from Connectors in the sidebar.');
+  } else {
+    for (const link of state.links) {
+      const phone = link.phoneNumber ? `+${link.phoneNumber}` : link.jid || 'linked device';
+      const connected = link.connected ? 'socket open' : 'socket closed';
+      const active = state.activeLink && state.activeLink.id === link.id ? ' · used by the whatsapp_* tools' : '';
+      lines.push(`- WhatsApp: ${phone} · status ${link.status} · ${connected}${active}`);
+    }
   }
+
+  if (state.youtubeError) {
+    lines.push(`- YouTube: ${state.youtubeError}`);
+  } else if (state.youtubeAccounts.length === 0) {
+    lines.push('- YouTube: no connected channel yet. The user can connect one from Connectors in the sidebar.');
+  } else {
+    for (const account of state.youtubeAccounts) {
+      const name = account.title || account.channelId || 'YouTube channel';
+      const handle = account.handle ? ` (${account.handle})` : '';
+      const active =
+        state.activeYouTubeAccount && state.activeYouTubeAccount.id === account.id
+          ? ' · used by the youtube_* tools'
+          : '';
+      lines.push(`- YouTube: ${name}${handle} · status ${account.status}${active}`);
+    }
+  }
+
   return lines.join('\n');
 }
 
@@ -348,7 +444,7 @@ export interface WhatsAppToolCallResult {
   code?: string;
 }
 
-function capResult(value: unknown): unknown {
+function capResult(value: unknown, label = 'connector'): unknown {
   const text = JSON.stringify(value);
   if (text === undefined) return value;
   if (text.length <= MAX_RESULT_CHARS) return value;
@@ -356,7 +452,7 @@ function capResult(value: unknown): unknown {
     truncated: true,
     preview: `${text.slice(0, MAX_RESULT_CHARS)}…`,
     totalChars: text.length,
-    note: 'The WhatsApp tool result was too large. Ask for a smaller limit or a narrower query.',
+    note: `The ${label} tool result was too large. Ask for a smaller limit or a narrower query.`,
   };
 }
 
@@ -387,9 +483,43 @@ export async function callWhatsAppTool(toolName: string, args: Record<string, un
       `/whatsapp/links/${encodeURIComponent(link.id)}/tools/${encodeURIComponent(toolName)}`,
       { method: 'POST', body: args, timeoutMs: 65000 },
     );
-    return { ok: true, data: capResult(data) };
+    return { ok: true, data: capResult(data, 'WhatsApp') };
   } catch (e) {
     const err = e as ConnectorApiError;
     return { ok: false, code: err.code || 'CONNECTOR_TOOL_FAILED', error: err.message || 'The WhatsApp tool failed.' };
+  }
+}
+
+/** Run one YouTube tool on the active channel, using the browser's shared session. */
+export async function callYouTubeTool(toolName: string, args: Record<string, unknown>): Promise<WhatsAppToolCallResult> {
+  try {
+    const state = await refreshConnectorState(false);
+    if (!state.configured) {
+      return {
+        ok: false,
+        code: 'CONNECTOR_NOT_CONFIGURED',
+        error:
+          'No connector session is shared with the agent yet. Open Connectors in the sidebar and connect the YouTube channel once, then try again.',
+      };
+    }
+    if (state.youtubeError) {
+      return { ok: false, code: 'CONNECTOR_STATE_FAILED', error: state.youtubeError };
+    }
+    const account = state.activeYouTubeAccount;
+    if (!account) {
+      return {
+        ok: false,
+        code: 'NO_YOUTUBE_ACCOUNT',
+        error: 'No YouTube channel is connected. Open Connectors in the sidebar and connect one first.',
+      };
+    }
+    const data = await connectorRequest<{ tool: string; result: unknown }>(
+      `/youtube/accounts/${encodeURIComponent(account.id)}/tools/${encodeURIComponent(toolName)}`,
+      { method: 'POST', body: args, timeoutMs: 180000 },
+    );
+    return { ok: true, data: capResult(data, 'YouTube') };
+  } catch (e) {
+    const err = e as ConnectorApiError;
+    return { ok: false, code: err.code || 'CONNECTOR_TOOL_FAILED', error: err.message || 'The YouTube tool failed.' };
   }
 }

@@ -1,0 +1,554 @@
+{
+  "version": 1,
+  "connector": {
+    "id": "youtube",
+    "name": "YouTube",
+    "toolsEndpoint": "/api/connectors/youtube/tools",
+    "runEndpoint": "/api/connectors/youtube/accounts/:id/tools/:tool"
+  },
+  "tools": [
+    {
+      "name": "get_account_info",
+      "category": "account",
+      "description": "Get the connected YouTube channel and account status (no API call).",
+      "parameters": []
+    },
+    {
+      "name": "get_channel",
+      "category": "channel",
+      "description": "Get the channel details, statistics and uploads playlist of the connected channel.",
+      "parameters": []
+    },
+    {
+      "name": "get_channel_analytics",
+      "category": "analytics",
+      "description": "Get channel analytics (views, watch time, subscribers gained/lost, likes, comments, shares) by day.",
+      "parameters": [
+        {
+          "name": "start_date",
+          "type": "string",
+          "required": false,
+          "description": "Start date YYYY-MM-DD (default 28 days ago)"
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "required": false,
+          "description": "End date YYYY-MM-DD (default today)"
+        },
+        {
+          "name": "metrics",
+          "type": "string",
+          "required": false,
+          "description": "Comma separated Analytics metrics; default views,estimatedMinutesWatched,subscribersGained,subscribersLost,likes,comments,shares"
+        },
+        {
+          "name": "dimensions",
+          "type": "string",
+          "required": false,
+          "description": "Dimension, default \"day\"; send \"none\" for totals only"
+        }
+      ]
+    },
+    {
+      "name": "get_video_analytics",
+      "category": "analytics",
+      "description": "Get analytics for one video (views, watch time, average view duration, likes, comments, shares).",
+      "parameters": [
+        {
+          "name": "video_id",
+          "type": "string",
+          "required": true,
+          "description": "YouTube video id"
+        },
+        {
+          "name": "start_date",
+          "type": "string",
+          "required": false,
+          "description": "Start date YYYY-MM-DD (default 28 days ago)"
+        },
+        {
+          "name": "end_date",
+          "type": "string",
+          "required": false,
+          "description": "End date YYYY-MM-DD (default today)"
+        },
+        {
+          "name": "metrics",
+          "type": "string",
+          "required": false,
+          "description": "Comma separated Analytics metrics"
+        },
+        {
+          "name": "dimensions",
+          "type": "string",
+          "required": false,
+          "description": "Dimension, default \"day\""
+        }
+      ]
+    },
+    {
+      "name": "list_videos",
+      "category": "videos",
+      "description": "List the videos uploaded to the connected channel, newest first, with statistics and privacy status.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "number",
+          "required": false,
+          "description": "How many videos (default 25, max 50)"
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "required": false,
+          "description": "Page token from a previous call"
+        }
+      ]
+    },
+    {
+      "name": "get_video",
+      "category": "videos",
+      "description": "Get full details, statistics and status of one video.",
+      "parameters": [
+        {
+          "name": "video_id",
+          "type": "string",
+          "required": true,
+          "description": "YouTube video id"
+        }
+      ]
+    },
+    {
+      "name": "search_videos",
+      "category": "videos",
+      "description": "Search your own channel's videos by text using YouTube search.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "required": true,
+          "description": "Words to search for in your videos"
+        },
+        {
+          "name": "limit",
+          "type": "number",
+          "required": false,
+          "description": "How many results (default 10, max 50)"
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "required": false,
+          "description": "Page token from a previous call"
+        }
+      ]
+    },
+    {
+      "name": "upload_video",
+      "category": "videos",
+      "description": "Upload a video from a public URL or a data URL. The video starts private unless you set privacy.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "required": true,
+          "description": "Video title (max 100 characters)"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "description": "Public video URL or data URL (data:video/mp4;base64,...)"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "Video description"
+        },
+        {
+          "name": "tags",
+          "type": "array",
+          "required": false,
+          "description": "Tags"
+        },
+        {
+          "name": "category_id",
+          "type": "string",
+          "required": false,
+          "description": "YouTube category id (default 22 = People & Blogs)"
+        },
+        {
+          "name": "privacy",
+          "type": "string",
+          "required": false,
+          "description": "\"private\" (default), \"unlisted\" or \"public\""
+        },
+        {
+          "name": "made_for_kids",
+          "type": "boolean",
+          "required": false,
+          "description": "Mark the video as made for kids"
+        },
+        {
+          "name": "thumbnail_url",
+          "type": "string",
+          "required": false,
+          "description": "Optional thumbnail image URL or data URL"
+        },
+        {
+          "name": "mime_type",
+          "type": "string",
+          "required": false,
+          "description": "Video MIME type when it cannot be detected (default video/mp4)"
+        }
+      ]
+    },
+    {
+      "name": "update_video",
+      "category": "videos",
+      "description": "Update a video's title, description, tags, category or privacy status. Only the given fields change.",
+      "parameters": [
+        {
+          "name": "video_id",
+          "type": "string",
+          "required": true,
+          "description": "YouTube video id"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false,
+          "description": "New title"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "New description"
+        },
+        {
+          "name": "tags",
+          "type": "array",
+          "required": false,
+          "description": "New tags (replaces the old tags)"
+        },
+        {
+          "name": "category_id",
+          "type": "string",
+          "required": false,
+          "description": "New category id"
+        },
+        {
+          "name": "privacy",
+          "type": "string",
+          "required": false,
+          "description": "\"private\", \"unlisted\" or \"public\""
+        },
+        {
+          "name": "made_for_kids",
+          "type": "boolean",
+          "required": false,
+          "description": "Made for kids flag"
+        }
+      ]
+    },
+    {
+      "name": "delete_video",
+      "category": "videos",
+      "description": "Delete a video from the connected channel. This cannot be undone.",
+      "parameters": [
+        {
+          "name": "video_id",
+          "type": "string",
+          "required": true,
+          "description": "YouTube video id"
+        }
+      ]
+    },
+    {
+      "name": "set_thumbnail",
+      "category": "videos",
+      "description": "Set the thumbnail image of a video from a public URL or a data URL (max 2 MB).",
+      "parameters": [
+        {
+          "name": "video_id",
+          "type": "string",
+          "required": true,
+          "description": "YouTube video id"
+        },
+        {
+          "name": "url",
+          "type": "string",
+          "required": true,
+          "description": "Public image URL or data URL"
+        }
+      ]
+    },
+    {
+      "name": "list_playlists",
+      "category": "playlists",
+      "description": "List the playlists of the connected channel.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "number",
+          "required": false,
+          "description": "How many playlists (default 25, max 50)"
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "required": false,
+          "description": "Page token from a previous call"
+        }
+      ]
+    },
+    {
+      "name": "create_playlist",
+      "category": "playlists",
+      "description": "Create a new playlist on the connected channel.",
+      "parameters": [
+        {
+          "name": "title",
+          "type": "string",
+          "required": true,
+          "description": "Playlist title"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "Playlist description"
+        },
+        {
+          "name": "privacy",
+          "type": "string",
+          "required": false,
+          "description": "\"private\" (default), \"unlisted\" or \"public\""
+        }
+      ]
+    },
+    {
+      "name": "update_playlist",
+      "category": "playlists",
+      "description": "Update a playlist's title, description or privacy.",
+      "parameters": [
+        {
+          "name": "playlist_id",
+          "type": "string",
+          "required": true,
+          "description": "Playlist id"
+        },
+        {
+          "name": "title",
+          "type": "string",
+          "required": false,
+          "description": "New title"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "required": false,
+          "description": "New description"
+        },
+        {
+          "name": "privacy",
+          "type": "string",
+          "required": false,
+          "description": "\"private\", \"unlisted\" or \"public\""
+        }
+      ]
+    },
+    {
+      "name": "delete_playlist",
+      "category": "playlists",
+      "description": "Delete a playlist. This cannot be undone.",
+      "parameters": [
+        {
+          "name": "playlist_id",
+          "type": "string",
+          "required": true,
+          "description": "Playlist id"
+        }
+      ]
+    },
+    {
+      "name": "list_playlist_items",
+      "category": "playlists",
+      "description": "List the videos in a playlist.",
+      "parameters": [
+        {
+          "name": "playlist_id",
+          "type": "string",
+          "required": true,
+          "description": "Playlist id"
+        },
+        {
+          "name": "limit",
+          "type": "number",
+          "required": false,
+          "description": "How many items (default 25, max 50)"
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "required": false,
+          "description": "Page token from a previous call"
+        }
+      ]
+    },
+    {
+      "name": "add_playlist_item",
+      "category": "playlists",
+      "description": "Add a video to a playlist.",
+      "parameters": [
+        {
+          "name": "playlist_id",
+          "type": "string",
+          "required": true,
+          "description": "Playlist id"
+        },
+        {
+          "name": "video_id",
+          "type": "string",
+          "required": true,
+          "description": "YouTube video id"
+        },
+        {
+          "name": "position",
+          "type": "number",
+          "required": false,
+          "description": "0-based position in the playlist"
+        }
+      ]
+    },
+    {
+      "name": "remove_playlist_item",
+      "category": "playlists",
+      "description": "Remove a video from a playlist. Give playlist_item_id, or playlist_id and video_id.",
+      "parameters": [
+        {
+          "name": "playlist_item_id",
+          "type": "string",
+          "required": false,
+          "description": "Playlist item id (from list_playlist_items)"
+        },
+        {
+          "name": "playlist_id",
+          "type": "string",
+          "required": false,
+          "description": "Playlist id (used with video_id)"
+        },
+        {
+          "name": "video_id",
+          "type": "string",
+          "required": false,
+          "description": "Video id (used with playlist_id)"
+        }
+      ]
+    },
+    {
+      "name": "list_comments",
+      "category": "comments",
+      "description": "List comments on a video, or recent comments on the whole channel when video_id is omitted.",
+      "parameters": [
+        {
+          "name": "video_id",
+          "type": "string",
+          "required": false,
+          "description": "Video id; omit to read comments across the channel"
+        },
+        {
+          "name": "limit",
+          "type": "number",
+          "required": false,
+          "description": "How many threads (default 20, max 100)"
+        },
+        {
+          "name": "order",
+          "type": "string",
+          "required": false,
+          "description": "\"time\" (default) or \"relevance\""
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "required": false,
+          "description": "Page token from a previous call"
+        }
+      ]
+    },
+    {
+      "name": "reply_to_comment",
+      "category": "comments",
+      "description": "Post a reply to a comment thread on the channel.",
+      "parameters": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "required": true,
+          "description": "Top-level comment id (from list_comments)"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "required": true,
+          "description": "Reply text"
+        }
+      ]
+    },
+    {
+      "name": "moderate_comment",
+      "category": "comments",
+      "description": "Set a comment's moderation status: published, heldForReview or likelySpam.",
+      "parameters": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "required": true,
+          "description": "Comment id"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "required": true,
+          "description": "\"published\", \"heldForReview\" or \"likelySpam\""
+        }
+      ]
+    },
+    {
+      "name": "delete_comment",
+      "category": "comments",
+      "description": "Delete a comment or reply from the channel's videos. This cannot be undone.",
+      "parameters": [
+        {
+          "name": "comment_id",
+          "type": "string",
+          "required": true,
+          "description": "Comment id"
+        }
+      ]
+    },
+    {
+      "name": "list_live_broadcasts",
+      "category": "live",
+      "description": "List the channel's live broadcasts with their status and scheduled times.",
+      "parameters": [
+        {
+          "name": "limit",
+          "type": "number",
+          "required": false,
+          "description": "How many broadcasts (default 25, max 50)"
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "required": false,
+          "description": "Page token from a previous call"
+        }
+      ]
+    }
+  ]
+}

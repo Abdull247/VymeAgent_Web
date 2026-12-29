@@ -43,9 +43,13 @@ import { getMcpState, removeMcpServer, reloadMcp, saveMcpServer, setMcpToolRegis
 import { getSession } from './sessions.js';
 import {
   callWhatsAppTool,
+  callYouTubeTool,
   loadWhatsAppToolSpecs,
+  loadYouTubeToolSpecs,
   READ_ONLY_WHATSAPP_TOOLS,
+  READ_ONLY_YOUTUBE_TOOLS,
   whatsappToolName,
+  youtubeToolName,
 } from './connectors.js';
 import { streamLlm, type LlmMessage } from './providers/index.js';
 import { AGENT_TABS, closeTerminalSession, createTerminalSession, nextAgentTabId } from './terminal.js';
@@ -2288,8 +2292,26 @@ const WHATSAPP_TOOLS: ToolDef[] = loadWhatsAppToolSpecs().map((spec) => {
   };
 });
 
+const YOUTUBE_TOOLS: ToolDef[] = loadYouTubeToolSpecs().map((spec) => {
+  const readOnly = READ_ONLY_YOUTUBE_TOOLS.has(spec.name);
+  const connectorToolName = youtubeToolName(spec.name);
+  return {
+    name: connectorToolName,
+    description: `YouTube (${spec.category}): ${spec.description}`,
+    permission: readOnly ? 'auto' : 'ask',
+    readOnlySafe: readOnly,
+    parameters: whatsappParameters(spec),
+    async execute(args) {
+      const res = await callYouTubeTool(spec.name, args);
+      if (!res.ok) return err(res.error || 'The YouTube tool failed.', res.code || 'CONNECTOR_TOOL_FAILED');
+      return ok(res.data);
+    },
+  };
+});
+
 const BUILTIN_TOOLS: ToolDef[] = [
   ...WHATSAPP_TOOLS,
+  ...YOUTUBE_TOOLS,
   readFileTool,
   writeFileTool,
   editFileTool,
@@ -2365,6 +2387,12 @@ export function readOnlyBlockReason(toolName: string, args: Record<string, unkno
       return `${modeLabel} mode is read-only: ${toolName} changes the WhatsApp account and is blocked. Read-only WhatsApp tools still work.`;
     }
   }
+  if (toolName.startsWith('youtube_')) {
+    const connectorTool = TOOLS_BY_NAME.get(toolName);
+    if (!connectorTool?.readOnlySafe) {
+      return `${modeLabel} mode is read-only: ${toolName} changes the YouTube channel and is blocked. Read-only YouTube tools still work.`;
+    }
+  }
   return null;
 }
 
@@ -2428,7 +2456,19 @@ export function catalogWithAvailability(): (Record<string, unknown> & { availabl
       parameters: spec.parameters,
     };
   });
-  return [...catalog, ...connectorCatalog].map((entry) => ({
+  const youtubeCatalog = loadYouTubeToolSpecs().map((spec) => {
+    const name = youtubeToolName(spec.name);
+    const readOnly = READ_ONLY_YOUTUBE_TOOLS.has(spec.name);
+    return {
+      name,
+      title: `YouTube: ${spec.name.replace(/_/g, ' ')}`,
+      description: `${spec.description} Built-in YouTube connector (${spec.category}).`,
+      category: 'connectors',
+      permission: readOnly ? 'auto' : 'ask',
+      parameters: spec.parameters,
+    };
+  });
+  return [...catalog, ...connectorCatalog, ...youtubeCatalog].map((entry) => ({
     ...entry,
     available: TOOLS_BY_NAME.has(String(entry.name)),
   }));

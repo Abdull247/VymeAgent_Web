@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, MessageCircle, Search, Server, X } from 'lucide-react';
+import { ChevronRight, MessageCircle, Search, Server, X, Youtube } from 'lucide-react';
 import { useStore } from '../store';
 import { BackButton, Sheet, Spinner } from '../components/ui';
 import {
@@ -9,12 +9,15 @@ import {
   getSession,
   listProviders,
   listWhatsAppLinks,
+  listYouTubeAccounts,
   setBaseUrl,
   type ConnectionProvider,
   type WhatsAppLink,
+  type YouTubeAccount,
 } from '../lib/aicode';
 import { cn } from '../lib/utils';
 import { WhatsAppSheet } from '../components/connectors/WhatsAppSheet';
+import { YouTubeSheet } from '../components/connectors/YouTubeSheet';
 
 /**
  * Connectors page: a top bar with a search icon and a settings-style list of
@@ -31,9 +34,12 @@ export function ConnectorsScreen() {
   const [query, setQuery] = useState('');
   const [links, setLinks] = useState<WhatsAppLink[]>([]);
   const [linkCountLoaded, setLinkCountLoaded] = useState(false);
+  const [youtubeAccounts, setYoutubeAccounts] = useState<YouTubeAccount[]>([]);
+  const [youtubeLoaded, setYoutubeLoaded] = useState(false);
   const [sessionLabel, setSessionLabel] = useState<string | null>(null);
 
   const [whatsappOpen, setWhatsappOpen] = useState(false);
+  const [youtubeOpen, setYoutubeOpen] = useState(false);
   const [serverOpen, setServerOpen] = useState(false);
   const [serverDraft, setServerDraft] = useState(baseUrlHost());
 
@@ -54,22 +60,31 @@ export function ConnectorsScreen() {
     let alive = true;
     if (!getSession()) {
       setLinkCountLoaded(true);
+      setYoutubeLoaded(true);
       return () => {
         alive = false;
       };
     }
     (async () => {
       try {
-        const linksNow = await listWhatsAppLinks();
+        const [linksResult, youtubeResult] = await Promise.allSettled([
+          listWhatsAppLinks(),
+          listYouTubeAccounts(),
+        ]);
         if (!alive) return;
-        setLinks(linksNow);
+        setLinks(linksResult.status === 'fulfilled' ? linksResult.value : []);
+        setYoutubeAccounts(youtubeResult.status === 'fulfilled' ? youtubeResult.value : []);
         setLinkCountLoaded(true);
+        setYoutubeLoaded(true);
         const me = await getMe().catch(() => null);
         if (!alive) return;
         const webDevice = me?.devices.find((device) => device.platform === 'web');
         setSessionLabel(webDevice?.name || me?.devices[0]?.fid || null);
       } catch {
-        if (alive) setLinkCountLoaded(true);
+        if (alive) {
+          setLinkCountLoaded(true);
+          setYoutubeLoaded(true);
+        }
       }
     })();
     return () => {
@@ -93,12 +108,31 @@ export function ConnectorsScreen() {
       if (whatsappLink.status === 'pending') return 'Waiting for QR scan';
       return whatsappLink.status === 'disconnected' ? 'Disconnected · tap to reconnect' : 'Logged out on the phone';
     }
+    if (provider.id === 'youtube') {
+      if (!youtubeLoaded) return 'Checking this browser…';
+      if (provider.configured === false) {
+        const missing = provider.missingConfig?.length ? ` · needs ${provider.missingConfig.join(', ')}` : '';
+        return `Not configured on the server yet${missing}`;
+      }
+      if (youtubeAccounts.length === 0) return 'Not connected · tap to link a channel';
+      const preferred =
+        youtubeAccounts.find((account) => account.isDefault && account.status === 'connected') ||
+        youtubeAccounts.find((account) => account.status === 'connected') ||
+        youtubeAccounts[0];
+      const extra = youtubeAccounts.length > 1 ? ` · +${youtubeAccounts.length - 1} more` : '';
+      return `Connected · ${preferred.title || preferred.channelId || 'YouTube channel'}${extra}`;
+    }
     return provider.description || '';
   };
 
   const handleLinksChange = useCallback((next: WhatsAppLink[]) => {
     setLinks(next);
     setLinkCountLoaded(true);
+  }, []);
+
+  const handleYouTubeAccountsChange = useCallback((next: YouTubeAccount[]) => {
+    setYoutubeAccounts(next);
+    setYoutubeLoaded(true);
   }, []);
 
   const applyServer = () => {
@@ -109,6 +143,8 @@ export function ConnectorsScreen() {
     forgetConnectorSession();
     setLinks([]);
     setLinkCountLoaded(false);
+    setYoutubeAccounts([]);
+    setYoutubeLoaded(false);
     setSessionLabel(null);
     setServerOpen(false);
     showToast('Server saved. This browser will register a new session.');
@@ -171,16 +207,36 @@ export function ConnectorsScreen() {
                 <button
                   key={provider.id}
                   type="button"
-                  onClick={() => (provider.id === 'whatsapp' ? setWhatsappOpen(true) : showToast(`${provider.name} is not supported in the web app yet.`))}
+                  onClick={() => {
+                    if (provider.id === 'whatsapp') {
+                      setWhatsappOpen(true);
+                    } else if (provider.id === 'youtube') {
+                      if (!provider.available) {
+                        showToast(
+                          provider.configured === false
+                            ? `YouTube needs server setup: ${provider.missingConfig?.join(', ') || 'Google OAuth settings'}`
+                            : 'YouTube is not available on the server right now.',
+                        );
+                        return;
+                      }
+                      setYoutubeOpen(true);
+                    } else {
+                      showToast(`${provider.name} is not supported in the web app yet.`);
+                    }
+                  }}
                   className="settings-item flex min-h-[56px] w-full items-center gap-4 rounded-[16px] bg-[var(--vyme-surface)] px-4 py-3 text-left hover:bg-[var(--vyme-surface-2)]"
                 >
                   <span
                     className={cn(
                       'flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px]',
-                      provider.id === 'whatsapp' ? 'bg-[#25d366]/15 text-[#4ade80]' : 'bg-white/[0.07] text-[var(--vyme-text-2)]',
+                      provider.id === 'whatsapp'
+                        ? 'bg-[#25d366]/15 text-[#4ade80]'
+                        : provider.id === 'youtube'
+                          ? 'bg-[#ff0000]/15 text-[#ff5555]'
+                          : 'bg-white/[0.07] text-[var(--vyme-text-2)]',
                     )}
                   >
-                    <MessageCircle size={18} />
+                    {provider.id === 'youtube' ? <Youtube size={18} /> : <MessageCircle size={18} />}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">
@@ -190,6 +246,9 @@ export function ConnectorsScreen() {
                       )}
                       {provider.id === 'whatsapp' && whatsappLink?.status === 'pending' && (
                         <span className="shrink-0 rounded-full bg-[#fbbf24]/15 px-2 py-0.5 font-interface text-[10.5px] text-[#fbbf24]">Pairing</span>
+                      )}
+                      {provider.id === 'youtube' && youtubeAccounts.some((account) => account.status === 'connected') && (
+                        <span className="shrink-0 rounded-full bg-[#4ade80]/15 px-2 py-0.5 font-interface text-[10.5px] text-[#4ade80]">Connected</span>
                       )}
                     </span>
                     <span className="mt-0.5 block truncate font-sans-app text-[12.5px] text-[var(--vyme-muted)]">{subtitleFor(provider)}</span>
@@ -232,6 +291,7 @@ export function ConnectorsScreen() {
       </div>
 
       <WhatsAppSheet open={whatsappOpen} onClose={() => setWhatsappOpen(false)} onLinksChange={handleLinksChange} />
+      <YouTubeSheet open={youtubeOpen} onClose={() => setYoutubeOpen(false)} onAccountsChange={handleYouTubeAccountsChange} />
 
       <Sheet open={serverOpen} onClose={() => setServerOpen(false)} title="AICode Pro server">
         <div className="space-y-4">
@@ -265,6 +325,8 @@ export function ConnectorsScreen() {
                 forgetConnectorSession();
                 setLinks([]);
                 setLinkCountLoaded(false);
+                setYoutubeAccounts([]);
+                setYoutubeLoaded(false);
                 setSessionLabel(null);
                 showToast('This browser forgot its session. It registers again when you open a connector.');
               }}

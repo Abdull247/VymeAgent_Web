@@ -59,6 +59,7 @@ function OfflineBanner() {
 
 export default function App() {
   const init = useStore((s) => s.init);
+  const showToast = useStore((s) => s.showToast);
   const view = useStore((s) => s.view);
   const config = useStore((s) => s.config);
   const theme = config?.settings.theme;
@@ -69,6 +70,27 @@ export default function App() {
     // Share this browser's connector session with the local agent server on load.
     void syncConnectorSession(true);
   }, [init]);
+
+  // Google OAuth returns to the app with ?youtube=connected or ?youtube=error.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const youtube = params.get('youtube');
+    if (!youtube) return;
+    if (youtube === 'connected') {
+      showToast('YouTube connected');
+    } else if (youtube === 'error') {
+      showToast(params.get('message') || 'YouTube connection failed');
+    }
+    params.delete('youtube');
+    params.delete('code');
+    params.delete('message');
+    const query = params.toString();
+    window.history.replaceState(
+      {},
+      '',
+      `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
+    );
+  }, [showToast]);
 
   useEffect(() => {
     applyTheme(config?.settings);

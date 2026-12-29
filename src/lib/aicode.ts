@@ -77,6 +77,10 @@ export interface ConnectionProvider {
   name: string;
   description?: string;
   available: boolean;
+  configured?: boolean;
+  missingConfig?: string[];
+  auth?: string;
+  redirectUri?: string | null;
   sessionStorageModes?: string[];
   defaultSessionStorage?: string;
 }
@@ -445,6 +449,61 @@ export function connectWhatsAppLink(id: string): Promise<WhatsAppLink> {
 
 export function deleteWhatsAppLink(id: string): Promise<{ ok: boolean }> {
   return sessionRequest<{ ok: boolean }>(`/api/connectors/whatsapp/links/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+// ---------------- YouTube ----------------
+
+export interface YouTubeAccount {
+  id: string;
+  provider: string;
+  channelId?: string | null;
+  title?: string | null;
+  handle?: string | null;
+  email?: string | null;
+  avatarUrl?: string | null;
+  status: 'connected' | 'reauthorization_required' | 'disconnected' | string;
+  grantedScopes?: string[];
+  isDefault?: boolean;
+  lastError?: string | null;
+  uploadsPlaylistId?: string | null;
+  connectedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  url?: string | null;
+}
+
+export interface YouTubeConnectResponse {
+  url: string;
+  state: string;
+  expiresInSeconds?: number;
+  redirectUri?: string;
+  scopes?: string[];
+}
+
+export function listYouTubeAccounts(): Promise<YouTubeAccount[]> {
+  return sessionRequest<{ accounts?: YouTubeAccount[] }>('/api/connectors/youtube/accounts').then(
+    (res) => res.accounts || [],
+  );
+}
+
+export function connectYouTube(returnUrl: string): Promise<YouTubeConnectResponse> {
+  return sessionRequest<YouTubeConnectResponse>('/api/connectors/youtube/connect', {
+    method: 'POST',
+    body: { returnUrl },
+  });
+}
+
+export function setDefaultYouTubeAccount(id: string): Promise<{ account: YouTubeAccount }> {
+  return sessionRequest<{ account: YouTubeAccount }>(
+    `/api/connectors/youtube/accounts/${encodeURIComponent(id)}/default`,
+    { method: 'POST' },
+  );
+}
+
+export function deleteYouTubeAccount(id: string): Promise<{ ok: boolean }> {
+  return sessionRequest<{ ok: boolean }>(`/api/connectors/youtube/accounts/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   });
 }

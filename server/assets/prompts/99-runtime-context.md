@@ -20,7 +20,7 @@ Workspace project rules outrank general rules. Follow them.
 {{VYME_PROJECT_RULES}}
 
 ## Connected accounts
-Built-in connectors linked by the user. WhatsApp tools (`whatsapp_*`) act on the active account below.
+Built-in connectors linked by the user. WhatsApp tools (`whatsapp_*`) and YouTube tools (`youtube_*`) act on the active account below.
 {{VYME_CONNECTORS}}
 
 ## Current context

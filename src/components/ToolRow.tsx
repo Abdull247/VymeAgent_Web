@@ -24,6 +24,7 @@ import {
   Terminal,
   Users,
   Wrench,
+  Youtube,
 } from 'lucide-react';
 import type { Attachment, DiffHunk, ToolMessage } from '@shared/types';
 import { cn, baseName, dirName } from '../lib/utils';
@@ -119,6 +120,7 @@ function toolIcon(name: string): ReactNode {
   const lower = name.toLowerCase();
   if (lower.startsWith('mcp__')) return <Plug {...p} />;
   if (lower.startsWith('whatsapp_')) return <MessageCircle {...p} />;
+  if (lower.startsWith('youtube_')) return <Youtube {...p} />;
   switch (lower) {
     case 'writefile':
     case 'editfile':
@@ -169,6 +171,7 @@ export function toolRunningLabel(name: string | null | undefined): string {
   const lower = (name || '').toLowerCase();
   if (lower.startsWith('mcp__')) return 'Calling MCP tool';
   if (lower.startsWith('whatsapp_')) return 'Using WhatsApp';
+  if (lower.startsWith('youtube_')) return 'Using YouTube';
   switch (lower) {
     case 'writefile':
     case 'editfile':
@@ -287,7 +290,7 @@ function formatArgsText(args: Record<string, unknown>): string {
 
 function argHint(args: Record<string, unknown>): string | null {
   if (!args) return null;
-  const preferred = ['command', 'cmd', 'path', 'file_path', 'file', 'query', 'pattern', 'url', 'name', 'skill_name', 'jid', 'phone'];
+  const preferred = ['command', 'cmd', 'path', 'file_path', 'file', 'query', 'pattern', 'url', 'name', 'skill_name', 'jid', 'phone', 'video_id', 'playlist_id', 'title'];
   for (const key of preferred) {
     if (args[key] != null) {
       const v = typeof args[key] === 'string' ? (args[key] as string) : JSON.stringify(args[key]);
