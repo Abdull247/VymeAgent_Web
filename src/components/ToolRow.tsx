@@ -13,6 +13,7 @@ import {
   Globe,
   Image as ImageIcon,
   ListChecks,
+  Mail,
   Map as MapIcon,
   MessageCircle,
   MessageCircleQuestion,
@@ -121,6 +122,7 @@ function toolIcon(name: string): ReactNode {
   if (lower.startsWith('mcp__')) return <Plug {...p} />;
   if (lower.startsWith('whatsapp_')) return <MessageCircle {...p} />;
   if (lower.startsWith('youtube_')) return <Youtube {...p} />;
+  if (lower.startsWith('gmail_')) return <Mail {...p} />;
   switch (lower) {
     case 'writefile':
     case 'editfile':
@@ -172,6 +174,7 @@ export function toolRunningLabel(name: string | null | undefined): string {
   if (lower.startsWith('mcp__')) return 'Calling MCP tool';
   if (lower.startsWith('whatsapp_')) return 'Using WhatsApp';
   if (lower.startsWith('youtube_')) return 'Using YouTube';
+  if (lower.startsWith('gmail_')) return 'Using Gmail';
   switch (lower) {
     case 'writefile':
     case 'editfile':
@@ -290,7 +293,7 @@ function formatArgsText(args: Record<string, unknown>): string {
 
 function argHint(args: Record<string, unknown>): string | null {
   if (!args) return null;
-  const preferred = ['command', 'cmd', 'path', 'file_path', 'file', 'query', 'pattern', 'url', 'name', 'skill_name', 'jid', 'phone', 'video_id', 'playlist_id', 'title'];
+  const preferred = ['command', 'cmd', 'path', 'file_path', 'file', 'query', 'pattern', 'url', 'name', 'skill_name', 'jid', 'phone', 'video_id', 'playlist_id', 'message_id', 'draft_id', 'label_id', 'thread_id', 'title'];
   for (const key of preferred) {
     if (args[key] != null) {
       const v = typeof args[key] === 'string' ? (args[key] as string) : JSON.stringify(args[key]);

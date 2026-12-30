@@ -71,17 +71,24 @@ export default function App() {
     void syncConnectorSession(true);
   }, [init]);
 
-  // Google OAuth returns to the app with ?youtube=connected or ?youtube=error.
+  // Google OAuth returns to the app with ?youtube=connected|error or ?gmail=connected|error.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const youtube = params.get('youtube');
-    if (!youtube) return;
+    const gmail = params.get('gmail');
+    if (!youtube && !gmail) return;
     if (youtube === 'connected') {
       showToast('YouTube connected');
     } else if (youtube === 'error') {
       showToast(params.get('message') || 'YouTube connection failed');
     }
+    if (gmail === 'connected') {
+      showToast('Gmail connected');
+    } else if (gmail === 'error') {
+      showToast(params.get('message') || 'Gmail connection failed');
+    }
     params.delete('youtube');
+    params.delete('gmail');
     params.delete('code');
     params.delete('message');
     const query = params.toString();

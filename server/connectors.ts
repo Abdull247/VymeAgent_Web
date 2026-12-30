@@ -57,6 +57,24 @@ export interface YouTubeAccountInfo {
   url?: string | null;
 }
 
+export interface GmailAccountInfo {
+  id: string;
+  provider: string;
+  email?: string | null;
+  name?: string | null;
+  title?: string | null;
+  avatarUrl?: string | null;
+  status: string;
+  grantedScopes?: string[];
+  isDefault?: boolean;
+  lastError?: string | null;
+  messagesTotal?: number | null;
+  threadsTotal?: number | null;
+  connectedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface ConnectorState {
   configured: boolean;
   baseUrl: string;
@@ -67,6 +85,9 @@ export interface ConnectorState {
   youtubeAccounts: YouTubeAccountInfo[];
   activeYouTubeAccount: YouTubeAccountInfo | null;
   youtubeError: string | null;
+  gmailAccounts: GmailAccountInfo[];
+  activeGmailAccount: GmailAccountInfo | null;
+  gmailError: string | null;
 }
 
 export interface ConnectorToolSpec {
@@ -85,6 +106,7 @@ interface ConnectorToolFile {
 let cachedState: { state: ConnectorState; at: number } | null = null;
 let whatsappToolSpecsCache: ConnectorToolSpec[] | null = null;
 let youtubeToolSpecsCache: ConnectorToolSpec[] | null = null;
+let gmailToolSpecsCache: ConnectorToolSpec[] | null = null;
 
 function emptyState(error: string | null = null): ConnectorState {
   return {
@@ -96,6 +118,9 @@ function emptyState(error: string | null = null): ConnectorState {
     youtubeAccounts: [],
     activeYouTubeAccount: null,
     youtubeError: null,
+    gmailAccounts: [],
+    activeGmailAccount: null,
+    gmailError: null,
   };
 }
 
@@ -200,6 +225,11 @@ export function loadYouTubeToolSpecs(): ConnectorToolSpec[] {
   return youtubeToolSpecsCache;
 }
 
+export function loadGmailToolSpecs(): ConnectorToolSpec[] {
+  if (!gmailToolSpecsCache) gmailToolSpecsCache = loadToolSpecFile('gmail_tools.json');
+  return gmailToolSpecsCache;
+}
+
 export const READ_ONLY_WHATSAPP_TOOLS = new Set([
   'get_chat_list',
   'get_messages',
@@ -241,6 +271,32 @@ export const READ_ONLY_YOUTUBE_TOOLS = new Set([
 
 export function youtubeToolName(raw: string): string {
   return `youtube_${raw}`;
+}
+
+export const READ_ONLY_GMAIL_TOOLS = new Set([
+  'get_account_info',
+  'get_profile',
+  'list_labels',
+  'list_messages',
+  'search_messages',
+  'get_message',
+  'get_thread',
+  'list_drafts',
+  'get_draft',
+]);
+
+export function gmailToolName(raw: string): string {
+  return `gmail_${raw}`;
+}
+
+function pickActiveGmailAccount(accounts: GmailAccountInfo[]): GmailAccountInfo | null {
+  return (
+    accounts.find((account) => account.isDefault && account.status === 'connected') ||
+    accounts.find((account) => account.status === 'connected') ||
+    accounts.find((account) => account.isDefault) ||
+    accounts[0] ||
+    null
+  );
 }
 
 function pickActiveYouTubeAccount(accounts: YouTubeAccountInfo[]): YouTubeAccountInfo | null {
@@ -350,9 +406,10 @@ export async function refreshConnectorState(force = true): Promise<ConnectorStat
     return state;
   }
   try {
-    const [waResult, ytResult] = await Promise.allSettled([
+    const [waResult, ytResult, gmResult] = await Promise.allSettled([
       connectorRequest<{ links?: WhatsAppLinkInfo[] }>('/whatsapp/links', { timeoutMs: 15000 }),
       connectorRequest<{ accounts?: YouTubeAccountInfo[] }>('/youtube/accounts', { timeoutMs: 15000 }),
+      connectorRequest<{ accounts?: GmailAccountInfo[] }>('/gmail/accounts', { timeoutMs: 15000 }),
     ]);
     const links =
       waResult.status === 'fulfilled' && Array.isArray(waResult.value?.links) ? waResult.value.links : [];
@@ -368,6 +425,16 @@ export async function refreshConnectorState(force = true): Promise<ConnectorStat
           ? 'The YouTube connector is not available on the server yet.'
           : reason?.message || 'Could not read YouTube accounts.';
     }
+    const gmailAccounts =
+      gmResult.status === 'fulfilled' && Array.isArray(gmResult.value?.accounts) ? gmResult.value.accounts : [];
+    let gmailError: string | null = null;
+    if (gmResult.status === 'rejected') {
+      const reason = gmResult.reason as ConnectorApiError;
+      gmailError =
+        reason?.status === 404
+          ? 'The Gmail connector is not available on the server yet.'
+          : reason?.message || 'Could not read Gmail accounts.';
+    }
     const state: ConnectorState = {
       configured: true,
       baseUrl: getConnectorSession()?.baseUrl || DEFAULT_CONNECTOR_BASE_URL,
@@ -378,6 +445,9 @@ export async function refreshConnectorState(force = true): Promise<ConnectorStat
       youtubeAccounts,
       activeYouTubeAccount: pickActiveYouTubeAccount(youtubeAccounts),
       youtubeError,
+      gmailAccounts,
+      activeGmailAccount: pickActiveGmailAccount(gmailAccounts),
+      gmailError,
     };
     cachedState = { state, at: Date.now() };
     return state;
@@ -399,7 +469,7 @@ export function getConnectorPromptContext(): string {
   if (!session) {
     return [
       '- No connector session is shared with this agent yet.',
-      '- Connectors (WhatsApp and YouTube) are built into Vyme. If the user asks to use WhatsApp or YouTube, tell them to open Connectors in the sidebar and link their account once. The browser then shares the session with this agent automatically.',
+      '- Connectors (WhatsApp, YouTube and Gmail) are built into Vyme. If the user asks to use WhatsApp, YouTube or Gmail, tell them to open Connectors in the sidebar and link their account once. The browser then shares the session with this agent automatically.',
     ].join('\n');
   }
   const state = getConnectorState();
@@ -431,6 +501,21 @@ export function getConnectorPromptContext(): string {
           ? ' · used by the youtube_* tools'
           : '';
       lines.push(`- YouTube: ${name}${handle} · status ${account.status}${active}`);
+    }
+  }
+
+  if (state.gmailError) {
+    lines.push(`- Gmail: ${state.gmailError}`);
+  } else if (state.gmailAccounts.length === 0) {
+    lines.push('- Gmail: no connected account yet. The user can connect one from Connectors in the sidebar.');
+  } else {
+    for (const account of state.gmailAccounts) {
+      const name = account.email || account.title || account.name || 'Gmail account';
+      const active =
+        state.activeGmailAccount && state.activeGmailAccount.id === account.id
+          ? ' · used by the gmail_* tools'
+          : '';
+      lines.push(`- Gmail: ${name} · status ${account.status}${active}`);
     }
   }
 
@@ -521,5 +606,39 @@ export async function callYouTubeTool(toolName: string, args: Record<string, unk
   } catch (e) {
     const err = e as ConnectorApiError;
     return { ok: false, code: err.code || 'CONNECTOR_TOOL_FAILED', error: err.message || 'The YouTube tool failed.' };
+  }
+}
+
+/** Run one Gmail tool on the active account, using the browser's shared session. */
+export async function callGmailTool(toolName: string, args: Record<string, unknown>): Promise<WhatsAppToolCallResult> {
+  try {
+    const state = await refreshConnectorState(false);
+    if (!state.configured) {
+      return {
+        ok: false,
+        code: 'CONNECTOR_NOT_CONFIGURED',
+        error:
+          'No connector session is shared with the agent yet. Open Connectors in the sidebar and connect the Gmail account once, then try again.',
+      };
+    }
+    if (state.gmailError) {
+      return { ok: false, code: 'CONNECTOR_STATE_FAILED', error: state.gmailError };
+    }
+    const account = state.activeGmailAccount;
+    if (!account) {
+      return {
+        ok: false,
+        code: 'NO_GMAIL_ACCOUNT',
+        error: 'No Gmail account is connected. Open Connectors in the sidebar and connect one first.',
+      };
+    }
+    const data = await connectorRequest<{ tool: string; result: unknown }>(
+      `/gmail/accounts/${encodeURIComponent(account.id)}/tools/${encodeURIComponent(toolName)}`,
+      { method: 'POST', body: args, timeoutMs: 120000 },
+    );
+    return { ok: true, data: capResult(data, 'Gmail') };
+  } catch (e) {
+    const err = e as ConnectorApiError;
+    return { ok: false, code: err.code || 'CONNECTOR_TOOL_FAILED', error: err.message || 'The Gmail tool failed.' };
   }
 }

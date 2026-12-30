@@ -508,6 +508,60 @@ export function deleteYouTubeAccount(id: string): Promise<{ ok: boolean }> {
   });
 }
 
+// ---------------- Gmail ----------------
+
+export interface GmailAccount {
+  id: string;
+  provider: string;
+  email?: string | null;
+  name?: string | null;
+  title?: string | null;
+  avatarUrl?: string | null;
+  status: 'connected' | 'reauthorization_required' | 'disconnected' | string;
+  grantedScopes?: string[];
+  isDefault?: boolean;
+  lastError?: string | null;
+  messagesTotal?: number | null;
+  threadsTotal?: number | null;
+  connectedAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface GmailConnectResponse {
+  url: string;
+  state: string;
+  expiresInSeconds?: number;
+  redirectUri?: string;
+  scopes?: string[];
+}
+
+export function listGmailAccounts(): Promise<GmailAccount[]> {
+  return sessionRequest<{ accounts?: GmailAccount[] }>('/api/connectors/gmail/accounts').then(
+    (res) => res.accounts || [],
+  );
+}
+
+export function connectGmail(returnUrl: string): Promise<GmailConnectResponse> {
+  return sessionRequest<GmailConnectResponse>('/api/connectors/gmail/connect', {
+    method: 'POST',
+    body: { returnUrl },
+  });
+}
+
+export function setDefaultGmailAccount(id: string): Promise<{ account: GmailAccount }> {
+  return sessionRequest<{ account: GmailAccount }>(
+    `/api/connectors/gmail/accounts/${encodeURIComponent(id)}/default`,
+    { method: 'POST' },
+  );
+}
+
+export function deleteGmailAccount(id: string): Promise<{ ok: boolean }> {
+  return sessionRequest<{ ok: boolean }>(`/api/connectors/gmail/accounts/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
 // ---------------- connector catalog, agent tools, settings and chats ----------------
 
 export interface ConnectorCatalogEntry {

@@ -1,0 +1,610 @@
+{
+  "version": 1,
+  "connector": {
+    "id": "gmail",
+    "name": "Gmail",
+    "toolsEndpoint": "/api/connectors/gmail/tools",
+    "runEndpoint": "/api/connectors/gmail/accounts/:id/tools/:tool"
+  },
+  "tools": [
+    {
+      "name": "get_account_info",
+      "category": "account",
+      "description": "Get the connected Gmail account and status (no API call).",
+      "parameters": []
+    },
+    {
+      "name": "get_profile",
+      "category": "account",
+      "description": "Get the Gmail profile: email address, total messages, total threads and current history id.",
+      "parameters": []
+    },
+    {
+      "name": "list_labels",
+      "category": "labels",
+      "description": "List all Gmail labels (system and custom) with message and thread counts.",
+      "parameters": []
+    },
+    {
+      "name": "create_label",
+      "category": "labels",
+      "description": "Create a new custom Gmail label.",
+      "parameters": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Label name"
+        },
+        {
+          "name": "message_list_visibility",
+          "type": "string",
+          "required": false,
+          "description": "\"show\" (default) or \"hide\""
+        },
+        {
+          "name": "label_list_visibility",
+          "type": "string",
+          "required": false,
+          "description": "\"labelShow\" (default), \"labelShowIfUnread\" or \"labelHide\""
+        },
+        {
+          "name": "background_color",
+          "type": "string",
+          "required": false,
+          "description": "Hex background color, e.g. #4a86e8"
+        },
+        {
+          "name": "text_color",
+          "type": "string",
+          "required": false,
+          "description": "Hex text color, e.g. #ffffff"
+        }
+      ]
+    },
+    {
+      "name": "update_label",
+      "category": "labels",
+      "description": "Update a custom label's name, visibility or colors. Only the given fields change.",
+      "parameters": [
+        {
+          "name": "label_id",
+          "type": "string",
+          "required": true,
+          "description": "Label id (from list_labels)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "required": false,
+          "description": "New label name"
+        },
+        {
+          "name": "message_list_visibility",
+          "type": "string",
+          "required": false,
+          "description": "\"show\" or \"hide\""
+        },
+        {
+          "name": "label_list_visibility",
+          "type": "string",
+          "required": false,
+          "description": "\"labelShow\", \"labelShowIfUnread\" or \"labelHide\""
+        },
+        {
+          "name": "background_color",
+          "type": "string",
+          "required": false,
+          "description": "Hex background color"
+        },
+        {
+          "name": "text_color",
+          "type": "string",
+          "required": false,
+          "description": "Hex text color"
+        }
+      ]
+    },
+    {
+      "name": "delete_label",
+      "category": "labels",
+      "description": "Delete a custom label. Messages stay in the mailbox. This cannot be undone.",
+      "parameters": [
+        {
+          "name": "label_id",
+          "type": "string",
+          "required": true,
+          "description": "Label id (from list_labels)"
+        }
+      ]
+    },
+    {
+      "name": "list_messages",
+      "category": "messages",
+      "description": "List messages in the mailbox, newest first, with sender, recipients, subject and date.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "required": false,
+          "description": "Gmail search query, e.g. \"from:alice is:unread\" or \"has:attachment\""
+        },
+        {
+          "name": "label_ids",
+          "type": "array",
+          "required": false,
+          "description": "Label ids or names to filter by, e.g. [\"INBOX\"] or [\"Work\"]"
+        },
+        {
+          "name": "max_results",
+          "type": "number",
+          "required": false,
+          "description": "How many messages (default 10, max 50)"
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "required": false,
+          "description": "Page token from a previous call"
+        },
+        {
+          "name": "include_spam_trash",
+          "type": "boolean",
+          "required": false,
+          "description": "Also search Spam and Trash"
+        }
+      ]
+    },
+    {
+      "name": "search_messages",
+      "category": "messages",
+      "description": "Search messages with a Gmail query, newest first, with sender, recipients, subject and date.",
+      "parameters": [
+        {
+          "name": "query",
+          "type": "string",
+          "required": true,
+          "description": "Gmail search query, e.g. \"from:bob invoice\" or \"after:2026/01/01\""
+        },
+        {
+          "name": "max_results",
+          "type": "number",
+          "required": false,
+          "description": "How many messages (default 10, max 50)"
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "required": false,
+          "description": "Page token from a previous call"
+        },
+        {
+          "name": "include_spam_trash",
+          "type": "boolean",
+          "required": false,
+          "description": "Also search Spam and Trash"
+        }
+      ]
+    },
+    {
+      "name": "get_message",
+      "category": "messages",
+      "description": "Get one message with headers, text/html body, labels and the attachment list.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail message id (from list_messages)"
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "required": false,
+          "description": "\"full\" (default), \"metadata\" or \"minimal\""
+        }
+      ]
+    },
+    {
+      "name": "send_message",
+      "category": "messages",
+      "description": "Send a new email. Supports text or HTML body and attachments from public URLs or data URLs.",
+      "parameters": [
+        {
+          "name": "to",
+          "type": "array",
+          "required": false,
+          "description": "Recipient email addresses (an array of emails, or one string with commas)"
+        },
+        {
+          "name": "cc",
+          "type": "array",
+          "required": false,
+          "description": "Cc email addresses"
+        },
+        {
+          "name": "bcc",
+          "type": "array",
+          "required": false,
+          "description": "Bcc email addresses"
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "required": false,
+          "description": "Email subject"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "required": false,
+          "description": "Plain text body"
+        },
+        {
+          "name": "html",
+          "type": "string",
+          "required": false,
+          "description": "HTML body (used instead of body when set)"
+        },
+        {
+          "name": "attachments",
+          "type": "array",
+          "required": false,
+          "description": "Attachments: public http(s) URLs or data URLs"
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "required": false,
+          "description": "Thread id to add the message to"
+        }
+      ]
+    },
+    {
+      "name": "reply_message",
+      "category": "messages",
+      "description": "Reply to an existing message in the same thread. Sets the subject, In-Reply-To and References headers.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "required": true,
+          "description": "Id of the message to reply to"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "required": false,
+          "description": "Plain text reply body"
+        },
+        {
+          "name": "html",
+          "type": "string",
+          "required": false,
+          "description": "HTML reply body"
+        },
+        {
+          "name": "reply_all",
+          "type": "boolean",
+          "required": false,
+          "description": "Reply to all original recipients (default false)"
+        },
+        {
+          "name": "attachments",
+          "type": "array",
+          "required": false,
+          "description": "Attachments: public http(s) URLs or data URLs"
+        }
+      ]
+    },
+    {
+      "name": "modify_message",
+      "category": "messages",
+      "description": "Add or remove labels on a message. Use label ids from list_labels, e.g. UNREAD, STARRED, INBOX, TRASH, SPAM.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail message id"
+        },
+        {
+          "name": "add_label_ids",
+          "type": "array",
+          "required": false,
+          "description": "Label ids or names to add"
+        },
+        {
+          "name": "remove_label_ids",
+          "type": "array",
+          "required": false,
+          "description": "Label ids or names to remove"
+        }
+      ]
+    },
+    {
+      "name": "trash_message",
+      "category": "messages",
+      "description": "Move a message to Trash. It can be restored with untrash_message.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail message id"
+        }
+      ]
+    },
+    {
+      "name": "untrash_message",
+      "category": "messages",
+      "description": "Move a message out of Trash.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail message id"
+        }
+      ]
+    },
+    {
+      "name": "delete_message",
+      "category": "messages",
+      "description": "Delete a message permanently. This cannot be undone. Use trash_message to keep a copy.",
+      "parameters": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail message id"
+        }
+      ]
+    },
+    {
+      "name": "get_thread",
+      "category": "threads",
+      "description": "Get a whole email thread with all its messages.",
+      "parameters": [
+        {
+          "name": "thread_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail thread id (from list_messages or get_message)"
+        }
+      ]
+    },
+    {
+      "name": "modify_thread",
+      "category": "threads",
+      "description": "Add or remove labels on all messages in a thread.",
+      "parameters": [
+        {
+          "name": "thread_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail thread id"
+        },
+        {
+          "name": "add_label_ids",
+          "type": "array",
+          "required": false,
+          "description": "Label ids or names to add"
+        },
+        {
+          "name": "remove_label_ids",
+          "type": "array",
+          "required": false,
+          "description": "Label ids or names to remove"
+        }
+      ]
+    },
+    {
+      "name": "trash_thread",
+      "category": "threads",
+      "description": "Move all messages in a thread to Trash.",
+      "parameters": [
+        {
+          "name": "thread_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail thread id"
+        }
+      ]
+    },
+    {
+      "name": "untrash_thread",
+      "category": "threads",
+      "description": "Move all messages in a thread out of Trash.",
+      "parameters": [
+        {
+          "name": "thread_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail thread id"
+        }
+      ]
+    },
+    {
+      "name": "delete_thread",
+      "category": "threads",
+      "description": "Delete a thread permanently. This cannot be undone.",
+      "parameters": [
+        {
+          "name": "thread_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail thread id"
+        }
+      ]
+    },
+    {
+      "name": "list_drafts",
+      "category": "drafts",
+      "description": "List saved drafts with their subject, recipients and date.",
+      "parameters": [
+        {
+          "name": "max_results",
+          "type": "number",
+          "required": false,
+          "description": "How many drafts (default 10, max 50)"
+        },
+        {
+          "name": "page_token",
+          "type": "string",
+          "required": false,
+          "description": "Page token from a previous call"
+        }
+      ]
+    },
+    {
+      "name": "get_draft",
+      "category": "drafts",
+      "description": "Get one saved draft with headers, body and attachment list.",
+      "parameters": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail draft id (from list_drafts)"
+        }
+      ]
+    },
+    {
+      "name": "create_draft",
+      "category": "drafts",
+      "description": "Save a new email as a draft. Supports text or HTML body and attachments.",
+      "parameters": [
+        {
+          "name": "to",
+          "type": "string",
+          "required": false,
+          "description": "Recipient email address (or comma separated)"
+        },
+        {
+          "name": "cc",
+          "type": "string",
+          "required": false,
+          "description": "Cc email addresses"
+        },
+        {
+          "name": "bcc",
+          "type": "string",
+          "required": false,
+          "description": "Bcc email addresses"
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "required": false,
+          "description": "Email subject"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "required": false,
+          "description": "Plain text body"
+        },
+        {
+          "name": "html",
+          "type": "string",
+          "required": false,
+          "description": "HTML body"
+        },
+        {
+          "name": "attachments",
+          "type": "array",
+          "required": false,
+          "description": "Attachments: public http(s) URLs or data URLs"
+        },
+        {
+          "name": "thread_id",
+          "type": "string",
+          "required": false,
+          "description": "Thread id to add the draft to"
+        }
+      ]
+    },
+    {
+      "name": "update_draft",
+      "category": "drafts",
+      "description": "Update a saved draft. Only the given fields change; old attachments stay unless new ones are given.",
+      "parameters": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail draft id"
+        },
+        {
+          "name": "to",
+          "type": "string",
+          "required": false,
+          "description": "Recipient email address (or comma separated)"
+        },
+        {
+          "name": "cc",
+          "type": "string",
+          "required": false,
+          "description": "Cc email addresses"
+        },
+        {
+          "name": "bcc",
+          "type": "string",
+          "required": false,
+          "description": "Bcc email addresses"
+        },
+        {
+          "name": "subject",
+          "type": "string",
+          "required": false,
+          "description": "Email subject"
+        },
+        {
+          "name": "body",
+          "type": "string",
+          "required": false,
+          "description": "Plain text body"
+        },
+        {
+          "name": "html",
+          "type": "string",
+          "required": false,
+          "description": "HTML body"
+        },
+        {
+          "name": "attachments",
+          "type": "array",
+          "required": false,
+          "description": "New attachments: public http(s) URLs or data URLs"
+        }
+      ]
+    },
+    {
+      "name": "send_draft",
+      "category": "drafts",
+      "description": "Send a saved draft.",
+      "parameters": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail draft id"
+        }
+      ]
+    },
+    {
+      "name": "delete_draft",
+      "category": "drafts",
+      "description": "Delete a saved draft. This cannot be undone.",
+      "parameters": [
+        {
+          "name": "draft_id",
+          "type": "string",
+          "required": true,
+          "description": "Gmail draft id"
+        }
+      ]
+    }
+  ]
+}

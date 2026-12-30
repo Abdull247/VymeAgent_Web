@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, MessageCircle, Search, Server, X, Youtube } from 'lucide-react';
+import { ChevronRight, Mail, MessageCircle, Search, Server, X, Youtube } from 'lucide-react';
 import { useStore } from '../store';
 import { BackButton, Sheet, Spinner } from '../components/ui';
 import {
@@ -7,17 +7,20 @@ import {
   forgetConnectorSession,
   getMe,
   getSession,
+  listGmailAccounts,
   listProviders,
   listWhatsAppLinks,
   listYouTubeAccounts,
   setBaseUrl,
   type ConnectionProvider,
+  type GmailAccount,
   type WhatsAppLink,
   type YouTubeAccount,
 } from '../lib/aicode';
 import { cn } from '../lib/utils';
 import { WhatsAppSheet } from '../components/connectors/WhatsAppSheet';
 import { YouTubeSheet } from '../components/connectors/YouTubeSheet';
+import { GmailSheet } from '../components/connectors/GmailSheet';
 
 /**
  * Connectors page: a top bar with a search icon and a settings-style list of
@@ -36,10 +39,13 @@ export function ConnectorsScreen() {
   const [linkCountLoaded, setLinkCountLoaded] = useState(false);
   const [youtubeAccounts, setYoutubeAccounts] = useState<YouTubeAccount[]>([]);
   const [youtubeLoaded, setYoutubeLoaded] = useState(false);
+  const [gmailAccounts, setGmailAccounts] = useState<GmailAccount[]>([]);
+  const [gmailLoaded, setGmailLoaded] = useState(false);
   const [sessionLabel, setSessionLabel] = useState<string | null>(null);
 
   const [whatsappOpen, setWhatsappOpen] = useState(false);
   const [youtubeOpen, setYoutubeOpen] = useState(false);
+  const [gmailOpen, setGmailOpen] = useState(false);
   const [serverOpen, setServerOpen] = useState(false);
   const [serverDraft, setServerDraft] = useState(baseUrlHost());
 
@@ -61,21 +67,25 @@ export function ConnectorsScreen() {
     if (!getSession()) {
       setLinkCountLoaded(true);
       setYoutubeLoaded(true);
+      setGmailLoaded(true);
       return () => {
         alive = false;
       };
     }
     (async () => {
       try {
-        const [linksResult, youtubeResult] = await Promise.allSettled([
+        const [linksResult, youtubeResult, gmailResult] = await Promise.allSettled([
           listWhatsAppLinks(),
           listYouTubeAccounts(),
+          listGmailAccounts(),
         ]);
         if (!alive) return;
         setLinks(linksResult.status === 'fulfilled' ? linksResult.value : []);
         setYoutubeAccounts(youtubeResult.status === 'fulfilled' ? youtubeResult.value : []);
+        setGmailAccounts(gmailResult.status === 'fulfilled' ? gmailResult.value : []);
         setLinkCountLoaded(true);
         setYoutubeLoaded(true);
+        setGmailLoaded(true);
         const me = await getMe().catch(() => null);
         if (!alive) return;
         const webDevice = me?.devices.find((device) => device.platform === 'web');
@@ -84,6 +94,7 @@ export function ConnectorsScreen() {
         if (alive) {
           setLinkCountLoaded(true);
           setYoutubeLoaded(true);
+          setGmailLoaded(true);
         }
       }
     })();
@@ -122,6 +133,20 @@ export function ConnectorsScreen() {
       const extra = youtubeAccounts.length > 1 ? ` · +${youtubeAccounts.length - 1} more` : '';
       return `Connected · ${preferred.title || preferred.channelId || 'YouTube channel'}${extra}`;
     }
+    if (provider.id === 'gmail') {
+      if (!gmailLoaded) return 'Checking this browser…';
+      if (provider.configured === false) {
+        const missing = provider.missingConfig?.length ? ` · needs ${provider.missingConfig.join(', ')}` : '';
+        return `Not configured on the server yet${missing}`;
+      }
+      if (gmailAccounts.length === 0) return 'Not connected · tap to sign in to Gmail';
+      const preferred =
+        gmailAccounts.find((account) => account.isDefault && account.status === 'connected') ||
+        gmailAccounts.find((account) => account.status === 'connected') ||
+        gmailAccounts[0];
+      const extra = gmailAccounts.length > 1 ? ` · +${gmailAccounts.length - 1} more` : '';
+      return `Connected · ${preferred.email || preferred.title || 'Gmail account'}${extra}`;
+    }
     return provider.description || '';
   };
 
@@ -135,6 +160,11 @@ export function ConnectorsScreen() {
     setYoutubeLoaded(true);
   }, []);
 
+  const handleGmailAccountsChange = useCallback((next: GmailAccount[]) => {
+    setGmailAccounts(next);
+    setGmailLoaded(true);
+  }, []);
+
   const applyServer = () => {
     const value = serverDraft.trim();
     if (!value) return;
@@ -145,6 +175,8 @@ export function ConnectorsScreen() {
     setLinkCountLoaded(false);
     setYoutubeAccounts([]);
     setYoutubeLoaded(false);
+    setGmailAccounts([]);
+    setGmailLoaded(false);
     setSessionLabel(null);
     setServerOpen(false);
     showToast('Server saved. This browser will register a new session.');
@@ -220,6 +252,16 @@ export function ConnectorsScreen() {
                         return;
                       }
                       setYoutubeOpen(true);
+                    } else if (provider.id === 'gmail') {
+                      if (!provider.available) {
+                        showToast(
+                          provider.configured === false
+                            ? `Gmail needs server setup: ${provider.missingConfig?.join(', ') || 'Google OAuth settings'}`
+                            : 'Gmail is not available on the server right now.',
+                        );
+                        return;
+                      }
+                      setGmailOpen(true);
                     } else {
                       showToast(`${provider.name} is not supported in the web app yet.`);
                     }
@@ -233,10 +275,18 @@ export function ConnectorsScreen() {
                         ? 'bg-[#25d366]/15 text-[#4ade80]'
                         : provider.id === 'youtube'
                           ? 'bg-[#ff0000]/15 text-[#ff5555]'
-                          : 'bg-white/[0.07] text-[var(--vyme-text-2)]',
+                          : provider.id === 'gmail'
+                            ? 'bg-[#ea4335]/15 text-[#ff6b5b]'
+                            : 'bg-white/[0.07] text-[var(--vyme-text-2)]',
                     )}
                   >
-                    {provider.id === 'youtube' ? <Youtube size={18} /> : <MessageCircle size={18} />}
+                    {provider.id === 'youtube' ? (
+                      <Youtube size={18} />
+                    ) : provider.id === 'gmail' ? (
+                      <Mail size={18} />
+                    ) : (
+                      <MessageCircle size={18} />
+                    )}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">
@@ -248,6 +298,9 @@ export function ConnectorsScreen() {
                         <span className="shrink-0 rounded-full bg-[#fbbf24]/15 px-2 py-0.5 font-interface text-[10.5px] text-[#fbbf24]">Pairing</span>
                       )}
                       {provider.id === 'youtube' && youtubeAccounts.some((account) => account.status === 'connected') && (
+                        <span className="shrink-0 rounded-full bg-[#4ade80]/15 px-2 py-0.5 font-interface text-[10.5px] text-[#4ade80]">Connected</span>
+                      )}
+                      {provider.id === 'gmail' && gmailAccounts.some((account) => account.status === 'connected') && (
                         <span className="shrink-0 rounded-full bg-[#4ade80]/15 px-2 py-0.5 font-interface text-[10.5px] text-[#4ade80]">Connected</span>
                       )}
                     </span>
@@ -292,6 +345,7 @@ export function ConnectorsScreen() {
 
       <WhatsAppSheet open={whatsappOpen} onClose={() => setWhatsappOpen(false)} onLinksChange={handleLinksChange} />
       <YouTubeSheet open={youtubeOpen} onClose={() => setYoutubeOpen(false)} onAccountsChange={handleYouTubeAccountsChange} />
+      <GmailSheet open={gmailOpen} onClose={() => setGmailOpen(false)} onAccountsChange={handleGmailAccountsChange} />
 
       <Sheet open={serverOpen} onClose={() => setServerOpen(false)} title="AICode Pro server">
         <div className="space-y-4">
@@ -327,6 +381,8 @@ export function ConnectorsScreen() {
                 setLinkCountLoaded(false);
                 setYoutubeAccounts([]);
                 setYoutubeLoaded(false);
+                setGmailAccounts([]);
+                setGmailLoaded(false);
                 setSessionLabel(null);
                 showToast('This browser forgot its session. It registers again when you open a connector.');
               }}

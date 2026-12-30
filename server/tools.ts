@@ -43,12 +43,16 @@ import { getMcpState, removeMcpServer, reloadMcp, saveMcpServer, setMcpToolRegis
 import { getSession } from './sessions.js';
 import {
   callWhatsAppTool,
+  callGmailTool,
   callYouTubeTool,
   loadWhatsAppToolSpecs,
+  loadGmailToolSpecs,
   loadYouTubeToolSpecs,
   READ_ONLY_WHATSAPP_TOOLS,
+  READ_ONLY_GMAIL_TOOLS,
   READ_ONLY_YOUTUBE_TOOLS,
   whatsappToolName,
+  gmailToolName,
   youtubeToolName,
 } from './connectors.js';
 import { streamLlm, type LlmMessage } from './providers/index.js';
@@ -2309,9 +2313,27 @@ const YOUTUBE_TOOLS: ToolDef[] = loadYouTubeToolSpecs().map((spec) => {
   };
 });
 
+const GMAIL_TOOLS: ToolDef[] = loadGmailToolSpecs().map((spec) => {
+  const readOnly = READ_ONLY_GMAIL_TOOLS.has(spec.name);
+  const connectorToolName = gmailToolName(spec.name);
+  return {
+    name: connectorToolName,
+    description: `Gmail (${spec.category}): ${spec.description}`,
+    permission: readOnly ? 'auto' : 'ask',
+    readOnlySafe: readOnly,
+    parameters: whatsappParameters(spec),
+    async execute(args) {
+      const res = await callGmailTool(spec.name, args);
+      if (!res.ok) return err(res.error || 'The Gmail tool failed.', res.code || 'CONNECTOR_TOOL_FAILED');
+      return ok(res.data);
+    },
+  };
+});
+
 const BUILTIN_TOOLS: ToolDef[] = [
   ...WHATSAPP_TOOLS,
   ...YOUTUBE_TOOLS,
+  ...GMAIL_TOOLS,
   readFileTool,
   writeFileTool,
   editFileTool,
@@ -2393,6 +2415,12 @@ export function readOnlyBlockReason(toolName: string, args: Record<string, unkno
       return `${modeLabel} mode is read-only: ${toolName} changes the YouTube channel and is blocked. Read-only YouTube tools still work.`;
     }
   }
+  if (toolName.startsWith('gmail_')) {
+    const connectorTool = TOOLS_BY_NAME.get(toolName);
+    if (!connectorTool?.readOnlySafe) {
+      return `${modeLabel} mode is read-only: ${toolName} changes the Gmail mailbox and is blocked. Read-only Gmail tools still work.`;
+    }
+  }
   return null;
 }
 
@@ -2468,7 +2496,19 @@ export function catalogWithAvailability(): (Record<string, unknown> & { availabl
       parameters: spec.parameters,
     };
   });
-  return [...catalog, ...connectorCatalog, ...youtubeCatalog].map((entry) => ({
+  const gmailCatalog = loadGmailToolSpecs().map((spec) => {
+    const name = gmailToolName(spec.name);
+    const readOnly = READ_ONLY_GMAIL_TOOLS.has(spec.name);
+    return {
+      name,
+      title: `Gmail: ${spec.name.replace(/_/g, ' ')}`,
+      description: `${spec.description} Built-in Gmail connector (${spec.category}).`,
+      category: 'connectors',
+      permission: readOnly ? 'auto' : 'ask',
+      parameters: spec.parameters,
+    };
+  });
+  return [...catalog, ...connectorCatalog, ...youtubeCatalog, ...gmailCatalog].map((entry) => ({
     ...entry,
     available: TOOLS_BY_NAME.has(String(entry.name)),
   }));
