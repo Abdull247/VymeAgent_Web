@@ -5,6 +5,8 @@
 // user plus a web device and returns an opaque token (aicw_...) that the
 // browser keeps in localStorage. Every call sends it as `x-web-token`.
 
+import { apiUrl } from './servers';
+
 export const DEFAULT_BASE_URL = 'https://aicodepro.onrender.com';
 
 const BASE_URL_KEY = 'vyme:aicode:baseUrl';
@@ -188,7 +190,7 @@ function pushConnectorSession(session: WebSession, force = false): Promise<void>
   if (!force && key === lastSyncedKey && now - lastSyncedAt < 30_000) return Promise.resolve();
   lastSyncedKey = key;
   lastSyncedAt = now;
-  return fetch('/api/connectors/session', {
+  return fetch(apiUrl('/api/connectors/session'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -220,7 +222,7 @@ export function forgetConnectorSession(): void {
   lastSyncedKey = '';
   lastSyncedAt = 0;
   try {
-    void fetch('/api/connectors/session', { method: 'DELETE' }).catch(() => undefined);
+    void fetch(apiUrl('/api/connectors/session'), { method: 'DELETE' }).catch(() => undefined);
   } catch {
     /* ignore */
   }

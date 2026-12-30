@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { oauthReturnUrl } from '../../lib/servers';
+import { openExternalUrl } from '../../lib/platform';
 import { Check, RefreshCw, Star, Trash2, Youtube } from 'lucide-react';
 import { useStore } from '../../store';
 import { ConfirmDialog, Sheet, Spinner } from '../ui';
@@ -79,10 +81,10 @@ export function YouTubeSheet({
     setAction('connect');
     setError(null);
     try {
-      const returnUrl = `${window.location.origin}/`;
+      const returnUrl = oauthReturnUrl();
       const res = await connectYouTube(returnUrl);
       if (!res?.url) throw new Error('The server did not return a Google sign-in link.');
-      window.location.assign(res.url);
+      await openExternalUrl(res.url);
     } catch (e) {
       setError((e as Error).message);
       setAction(null);

@@ -16,6 +16,7 @@ import {
   PieChart,
   RefreshCw,
   Save,
+  Server,
   ShieldCheck,
   SlidersHorizontal,
   Terminal as TerminalIcon,
@@ -34,6 +35,8 @@ import { SubAgentsSection } from './settings/SubAgentsSection';
 import { McpSection } from './settings/McpSection';
 import { GitHubSection } from './settings/GitHubSection';
 import { CommandGuardSection } from './settings/CommandGuardSection';
+import { ServersScreen } from './ServersScreen';
+import { useServers } from '../lib/servers';
 import {
   THEME_MODE_LABELS,
   THEME_PRESETS,
@@ -87,6 +90,7 @@ export function SettingsScreen(_props: SettingsScreenProps) {
   const saveConfig = useStore((s) => s.saveConfig);
   const showToast = useStore((s) => s.showToast);
   const health = useStore((s) => s.health);
+  const { active: activeServer } = useServers();
 
   const [providerTitle, setProviderTitle] = useState('AI Vendors');
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -112,6 +116,12 @@ export function SettingsScreen(_props: SettingsScreenProps) {
 
   const groups: MenuItemDef[][] = [
     [
+      {
+        id: 'servers',
+        label: 'Servers',
+        icon: <Server size={21} strokeWidth={1.7} />,
+        trailing: activeServer?.name || 'Not connected',
+      },
       { id: 'preferences', label: 'Preferences', icon: <SlidersHorizontal size={21} strokeWidth={1.7} /> },
       {
         id: 'appearance',
@@ -179,6 +189,8 @@ export function SettingsScreen(_props: SettingsScreenProps) {
             ))}
           </div>
         )}
+
+        {section === 'servers' && <ServersScreen />}
 
         {section === 'providers' && <ProvidersSection onTitleChange={setProviderTitle} />}
 

@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import { AlertCircle, Info, X } from 'lucide-react';
 import { useStore } from './store';
 import { applyTheme, watchSystemTheme } from './lib/themes';
+import { isNativeApp, useServers } from './lib/servers';
 import { ChatScreen } from './screens/ChatScreen';
 import { EditorScreen } from './screens/EditorScreen';
 import { TerminalScreen } from './screens/TerminalScreen';
@@ -11,6 +12,7 @@ import { SkillsScreen } from './screens/SkillsScreen';
 import { MarketplaceScreen } from './screens/MarketplaceScreen';
 import { ConnectorsScreen } from './screens/ConnectorsScreen';
 import { AgentChatsScreen } from './screens/AgentChatsScreen';
+import { ServersScreen } from './screens/ServersScreen';
 import { Drawer } from './components/Drawer';
 import { Sidebar } from './components/Sidebar';
 import { cn } from './lib/utils';
@@ -64,29 +66,41 @@ export default function App() {
   const config = useStore((s) => s.config);
   const theme = config?.settings.theme;
   const preset = config?.settings.themePreset;
+  const native = isNativeApp();
+  const { active: activeServer } = useServers();
+  const needsServerSetup = native && !activeServer;
 
   useEffect(() => {
+    if (needsServerSetup) return;
     void init();
-    // Share this browser's connector session with the local agent server on load.
+    // Share this browser's connector session with the active agent server on load.
     void syncConnectorSession(true);
-  }, [init]);
+  }, [init, needsServerSetup]);
 
-  // Google OAuth returns to the app with ?youtube=connected|error or ?gmail=connected|error.
+  const notifyOAuth = useCallback(
+    (params: URLSearchParams): boolean => {
+      const youtube = params.get('youtube');
+      const gmail = params.get('gmail');
+      if (!youtube && !gmail) return false;
+      if (youtube === 'connected') {
+        showToast('YouTube connected');
+      } else if (youtube === 'error') {
+        showToast(params.get('message') || 'YouTube connection failed');
+      }
+      if (gmail === 'connected') {
+        showToast('Gmail connected');
+      } else if (gmail === 'error') {
+        showToast(params.get('message') || 'Gmail connection failed');
+      }
+      return true;
+    },
+    [showToast],
+  );
+
+  // Google OAuth returns to the web app with ?youtube=connected|error or ?gmail=connected|error.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const youtube = params.get('youtube');
-    const gmail = params.get('gmail');
-    if (!youtube && !gmail) return;
-    if (youtube === 'connected') {
-      showToast('YouTube connected');
-    } else if (youtube === 'error') {
-      showToast(params.get('message') || 'YouTube connection failed');
-    }
-    if (gmail === 'connected') {
-      showToast('Gmail connected');
-    } else if (gmail === 'error') {
-      showToast(params.get('message') || 'Gmail connection failed');
-    }
+    if (!notifyOAuth(params)) return;
     params.delete('youtube');
     params.delete('gmail');
     params.delete('code');
@@ -97,7 +111,57 @@ export default function App() {
       '',
       `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
     );
-  }, [showToast]);
+  }, [notifyOAuth]);
+
+  // Android: connector sign-in returns with the vyme:// deep link, and the
+  // hardware back button follows the app's own navigation before closing.
+  useEffect(() => {
+    if (!native) return;
+    let cancelled = false;
+    const cleanups: (() => void)[] = [];
+    void (async () => {
+      try {
+        const { App: CapApp } = await import('@capacitor/app');
+        if (cancelled) return;
+        const urlHandle = await CapApp.addListener('appUrlOpen', (event) => {
+          if (!event.url) return;
+          try {
+            const url = new URL(event.url);
+            if (url.protocol !== 'vyme:' && url.protocol !== 'ai.vyme.web:') return;
+            if (notifyOAuth(url.searchParams)) {
+              void import('@capacitor/browser').then(({ Browser }) => Browser.close().catch(() => undefined));
+            }
+          } catch {
+            /* ignore malformed links */
+          }
+        });
+        cleanups.push(() => void urlHandle.remove());
+        const backHandle = await CapApp.addListener('backButton', () => {
+          const state = useStore.getState();
+          if (state.settingsOpen) {
+            state.closeSettings();
+            return;
+          }
+          if (state.drawerOpen) {
+            state.setDrawerOpen(false);
+            return;
+          }
+          if (state.view !== 'chat' && state.view !== 'projects') {
+            state.setView('chat');
+            return;
+          }
+          void CapApp.exitApp();
+        });
+        cleanups.push(() => void backHandle.remove());
+      } catch {
+        /* plugin not available */
+      }
+    })();
+    return () => {
+      cancelled = true;
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [native, notifyOAuth]);
 
   useEffect(() => {
     applyTheme(config?.settings);
@@ -110,6 +174,10 @@ export default function App() {
       if (settings?.theme === 'auto') applyTheme(settings);
     });
   }, []);
+
+  if (needsServerSetup) {
+    return <ServersScreen onboarding />;
+  }
 
   return (
     <div className="relative flex h-full w-full overflow-hidden bg-[var(--vyme-bg)] text-[var(--vyme-text)]">

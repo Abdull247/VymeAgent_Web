@@ -70,6 +70,31 @@ Environment variables: `VYME_PORT`, `VYME_HOST`, `VYME_OPEN=0`, `VYME_WORKSPACE`
 
 `server.host` on `0.0.0.0` gives access from other machines. There is no login, so use it on trusted networks only.
 
+## Android app
+
+The Android APK uses the same web UI and the same Vyme server. Build it with GitHub Actions:
+
+- Push to `main` or run **Android APK** from the Actions tab: the workflow uploads `vyme-agent-debug-apk`.
+- Push a tag like `v1.0.0` (or run the workflow by hand): the workflow also builds the release APK and attaches it to a GitHub Release.
+- Release signing is optional. Add these repository secrets to sign the release APK: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+
+To start the server for the phone:
+
+```bash
+vyme serve --host 0.0.0.0
+```
+
+Open the APK on the phone, add `http://<computer-ip>:4319`, tap **Verify**, then **Connect**. The phone and the computer must be on the same network. Allow port 4319 in the computer firewall. The Android app can store more than one server; switch servers under **Settings → Servers**. The same page is in the web app.
+
+Local build:
+
+```bash
+npm install
+npm run build:web
+npx cap sync android
+cd android && ./gradlew assembleDebug
+```
+
 ## Where data lives
 
 | Path | Contents |

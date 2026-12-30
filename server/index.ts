@@ -90,6 +90,28 @@ const execFileAsync = promisify(execFile);
 // The port comes from the CLI flag, the environment, or ~/.vyme/vyme.json (see resolveServer).
 const { port: PORT, host: HOST } = resolveServer();
 const app = express();
+
+// The Android app (and the web app pointed at another server) calls this server
+// from a different origin, so answer CORS preflight and allow the custom headers.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', req.headers['access-control-request-headers'] || 'Content-Type, Accept, x-web-token');
+    res.setHeader('Access-Control-Max-Age', '600');
+    if (req.headers['access-control-request-private-network'] === 'true') {
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+  }
+  next();
+});
+
 app.use(express.json({ limit: '40mb' }));
 
 const server = http.createServer(app);
@@ -119,6 +141,45 @@ app.get('/api/health', (_req, res) => {
     configDir: VYME_DIR,
     configFile: path.join(VYME_DIR, 'vyme.json'),
   });
+});
+
+// Connector sign-in started from the Android app returns here from the hosted
+// backend (which only accepts http/https return URLs). This page forwards the
+// result to the app with the vyme:// deep link.
+app.get('/api/oauth/return', (req, res) => {
+  const params = new URLSearchParams();
+  for (const key of ['youtube', 'gmail', 'code', 'message']) {
+    const value = req.query[key];
+    if (typeof value === 'string' && value) params.set(key, value);
+  }
+  const query = params.toString();
+  const deepLink = `vyme://oauth${query ? `?${query}` : ''}`;
+  const escapedLink = deepLink.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const jsLink = JSON.stringify(deepLink).replace(/</g, '\\u003c');
+  res.type('html').send(`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#151515">
+<title>Return to Vyme Agent</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#151515;color:#f5f5f3;font-family:system-ui,-apple-system,sans-serif}
+  .card{max-width:360px;margin:24px;padding:28px 24px;border-radius:22px;background:#1c1c1c;border:1px solid #2c2c2c;text-align:center}
+  h1{font-size:20px;margin:0}
+  p{color:#a3a19a;font-size:14px;line-height:1.55;margin:8px 0 0}
+  a.btn{display:inline-block;margin-top:18px;padding:12px 22px;border-radius:999px;background:#f5f5f3;color:#151515;font-weight:600;text-decoration:none}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Sign-in finished</h1>
+  <p>Vyme Agent is opening again. If the app does not open by itself, tap the button below.</p>
+  <a class="btn" href="${escapedLink}">Open Vyme Agent</a>
+</div>
+<script>window.location.replace(${jsLink});</script>
+</body>
+</html>`);
 });
 
 // ---------------- project workspaces ----------------

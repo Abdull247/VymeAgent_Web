@@ -1,4 +1,5 @@
 import type { ClientEvent, ServerEvent } from '@shared/types';
+import { serverWsUrl } from './servers';
 
 type Handler = (event: ServerEvent) => void;
 type OpenHandler = () => void;
@@ -13,10 +14,6 @@ const openHandlers = new Set<OpenHandler>();
 const closeHandlers = new Set<CloseHandler>();
 const outbox: ClientEvent[] = [];
 
-function wsUrl(): string {
-  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${proto}://${window.location.host}/ws`;
-}
 
 export function connectWs(): void {
   if (started) return;
@@ -26,7 +23,7 @@ export function connectWs(): void {
 
 function open(): void {
   try {
-    socket = new WebSocket(wsUrl());
+    socket = new WebSocket(serverWsUrl());
   } catch {
     scheduleReconnect();
     return;
