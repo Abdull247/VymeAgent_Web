@@ -1,6 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Cloud } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { pushBackHandler } from '../lib/back';
 import { ModelLogo, providerBrandKey } from './ModelLogo';
 
 export function Toggle({
@@ -135,6 +137,11 @@ export function BackButton({ onClick }: { onClick: () => void }) {
   );
 }
 
+/**
+ * Bottom sheet on phones, centered dialog on desktop.
+ * Rendered in a portal on document.body so it is never clipped to the sidebar,
+ * and it keeps a closing animation after `open` turns false.
+ */
 export function Sheet({
   open,
   onClose,
@@ -150,24 +157,65 @@ export function Sheet({
   footer?: ReactNode;
   wide?: boolean;
 }) {
+  const [mounted, setMounted] = useState(open);
+  const [shown, setShown] = useState(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      let inner = 0;
+      const outer = window.requestAnimationFrame(() => {
+        inner = window.requestAnimationFrame(() => setShown(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(outer);
+        window.cancelAnimationFrame(inner);
+      };
+    }
+    setShown(false);
+    if (!mounted) return;
+    const timer = window.setTimeout(() => setMounted(false), 280);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open]);
 
-  if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-[70] flex items-end justify-center sm:items-center">
-      <div className="absolute inset-0 bg-black/60 animate-fade-in" onClick={onClose} />
+  useEffect(() => {
+    if (!open) return;
+    return pushBackHandler(() => onCloseRef.current());
+  }, [open]);
+
+  if (!mounted) return null;
+  const active = open && shown;
+
+  return createPortal(
+    <div className={cn('fixed inset-0 z-[70] flex items-end justify-center sm:items-center', !open && 'pointer-events-none')}>
       <div
+        className={cn('absolute inset-0 bg-black/60 transition-opacity duration-200 ease-out', active ? 'opacity-100' : 'opacity-0')}
+        onClick={() => {
+          if (open) onCloseRef.current();
+        }}
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
         className={cn(
-          'relative z-10 flex max-h-[88vh] w-full flex-col overflow-hidden border border-[var(--vyme-border)] bg-[var(--vyme-surface)] shadow-2xl animate-sheet-up',
-          'rounded-t-[24px] sm:rounded-[20px] sm:animate-pop',
+          'relative z-10 flex max-h-[88vh] w-full flex-col overflow-hidden border border-[var(--vyme-border)] bg-[var(--vyme-surface)] shadow-2xl will-change-transform',
+          'rounded-t-[24px] transition-[transform,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] sm:rounded-[20px]',
           wide ? 'sm:max-w-2xl' : 'sm:max-w-lg',
+          active
+            ? 'translate-y-0 scale-100 opacity-100'
+            : 'translate-y-full opacity-100 sm:translate-y-3 sm:scale-[0.97] sm:opacity-0',
         )}
       >
         {title && (
@@ -181,10 +229,15 @@ export function Sheet({
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
         {footer && <div className="border-t border-[var(--vyme-border)] px-5 py-3 pb-safe">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
+/**
+ * Confirmation dialog. Rendered in a portal on document.body, with a smooth
+ * open/close animation and a pending state for async confirm actions.
+ */
 export function ConfirmDialog({
   open,
   title,
@@ -205,12 +258,43 @@ export function ConfirmDialog({
   destructive?: boolean;
 }) {
   const [pending, setPending] = useState(false);
+  const [mounted, setMounted] = useState(open);
+  const [shown, setShown] = useState(false);
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   useEffect(() => {
     if (!open) setPending(false);
   }, [open]);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      let inner = 0;
+      const outer = window.requestAnimationFrame(() => {
+        inner = window.requestAnimationFrame(() => setShown(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(outer);
+        window.cancelAnimationFrame(inner);
+      };
+    }
+    setShown(false);
+    if (!mounted) return;
+    const timer = window.setTimeout(() => setMounted(false), 220);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    return pushBackHandler(() => {
+      if (!pending) onCancelRef.current();
+    });
+  }, [open, pending]);
+
+  if (!mounted) return null;
+  const active = open && shown;
 
   const handleConfirm = async () => {
     if (pending) return;
@@ -233,10 +317,23 @@ export function ConfirmDialog({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-5">
-      <div className="absolute inset-0 bg-black/60" onClick={() => !pending && onCancel()} />
-      <div className="relative z-10 w-full max-w-sm rounded-[20px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] p-5 shadow-2xl animate-pop">
+  return createPortal(
+    <div className={cn('fixed inset-0 z-[80] flex items-center justify-center p-5', !open && 'pointer-events-none')}>
+      <div
+        className={cn('absolute inset-0 bg-black/60 transition-opacity duration-200 ease-out', active ? 'opacity-100' : 'opacity-0')}
+        onClick={() => {
+          if (open && !pending) onCancelRef.current();
+        }}
+      />
+      <div
+        role="alertdialog"
+        aria-modal="true"
+        className={cn(
+          'relative z-10 w-full max-w-sm rounded-[20px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] p-5 shadow-2xl will-change-transform',
+          'transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          active ? 'scale-100 opacity-100' : 'scale-[0.95] opacity-0',
+        )}
+      >
         <h3 className="font-serif-app text-[19px] font-semibold">{title}</h3>
         <p className="mt-2 text-[14px] leading-relaxed text-[var(--vyme-text-2)]">{message}</p>
         <div className="mt-5 flex justify-end gap-2">
@@ -254,7 +351,7 @@ export function ConfirmDialog({
             onClick={() => void handleConfirm()}
             className={cn(
               'inline-flex min-w-[92px] items-center justify-center gap-1.5 rounded-full px-4 py-2 text-[14px] font-medium disabled:opacity-80',
-              destructive ? 'bg-[#f87171]/15 text-[#f87171] hover:bg-[#f87171]/25' : 'bg-white text-black hover:bg-white/90',
+              destructive ? 'bg-[#f87171]/15 text-[#f87171] hover:bg-[#f87171]/25' : 'bg-[var(--vyme-text)] text-[var(--vyme-bg)] hover:opacity-90',
             )}
           >
             {pending && <Spinner size={14} />}
@@ -262,7 +359,8 @@ export function ConfirmDialog({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

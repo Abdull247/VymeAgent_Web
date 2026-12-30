@@ -36,7 +36,10 @@ import { McpSection } from './settings/McpSection';
 import { GitHubSection } from './settings/GitHubSection';
 import { CommandGuardSection } from './settings/CommandGuardSection';
 import { ServersScreen } from './ServersScreen';
+import { StorageSection } from './settings/StorageSection';
 import { useServers } from '../lib/servers';
+import { goBackOr, navDepthValue } from '../lib/router';
+import { readCache, writeCache } from '../lib/cache';
 import {
   THEME_MODE_LABELS,
   THEME_PRESETS,
@@ -94,12 +97,24 @@ export function SettingsScreen(_props: SettingsScreenProps) {
 
   const [providerTitle, setProviderTitle] = useState('AI Vendors');
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Keep the screen mounted briefly after closing so the exit animation can play.
+  const [rendered, setRendered] = useState(open);
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      return;
+    }
+    if (!rendered) return;
+    const timer = window.setTimeout(() => setRendered(false), 240);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [section]);
 
-  if (!open) return null;
+  if (!open && !rendered) return null;
 
   const settings = config?.settings;
   const commitSettings = async (patch: Partial<VymeSettings>) => {
@@ -112,7 +127,18 @@ export function SettingsScreen(_props: SettingsScreenProps) {
   };
 
   const isMenu = section === 'menu';
-  const back = isMenu ? closeSettings : () => openSettings('menu');
+  // Native-like back: return to the last screen (sub-page -> Settings list -> previous screen).
+  const back = () => {
+    if (!isMenu) {
+      goBackOr(() => openSettings('menu'));
+      return;
+    }
+    if (navDepthValue() > 0) {
+      window.history.back();
+      return;
+    }
+    closeSettings();
+  };
 
   const groups: MenuItemDef[][] = [
     [
@@ -160,7 +186,14 @@ export function SettingsScreen(_props: SettingsScreenProps) {
   ];
 
   return (
-    <div ref={scrollRef} className="absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-[var(--vyme-bg)]">
+    <div
+      ref={scrollRef}
+      className={cn(
+        'settings-screen absolute inset-0 z-40 overflow-y-auto overscroll-contain bg-[var(--vyme-bg)]',
+        !open && 'settings-screen-closing pointer-events-none',
+      )}
+      aria-hidden={!open}
+    >
       <div className="mx-auto min-h-full w-full max-w-[680px] px-4 pt-3 pb-16">
         {/* Top bar */}
         <div className="flex items-center gap-1">
@@ -215,7 +248,7 @@ export function SettingsScreen(_props: SettingsScreenProps) {
 
         {section === 'mcp' && <McpSection />}
 
-        {section === 'skills' && <SkillsScreen onBack={() => openSettings('menu')} />}
+        {section === 'skills' && <SkillsScreen onBack={() => goBackOr(() => openSettings('menu'))} />}
 
         {section === 'subagents' && <SubAgentsSection />}
 
@@ -233,25 +266,7 @@ export function SettingsScreen(_props: SettingsScreenProps) {
 
         {section === 'tokenStats' && <TokenStatsSection />}
 
-        {section === 'storage' && (
-          <div>
-            <SectionTitle title="Storage" subtitle="Where Vyme keeps your data on this machine." />
-            <Card>
-              <KVRow label="Workspace folder" value={health?.workspace || '…'} />
-              <KVRow label="Config folder" value={health?.configDir || '~/.vyme'} />
-              <KVRow label="Config file" value={health?.configFile || '~/.vyme/vyme.json'} />
-              <KVRow label="Sessions" value="<config folder>/sessions/*.json" />
-              <KVRow label="Usage stats" value="<config folder>/usage.json" />
-              <KVRow label="Attachments" value="<config folder>/attachments/" />
-              <KVRow label="Tool output" value="<config folder>/tool-output/" />
-              <KVRow label="Generated images" value="<config folder>/generated-images/" />
-              <KVRow label="Vision sessions" value="<config folder>/vision-sessions/" />
-              <KVRow label="Memory / skills / subagents" value="<config folder>/memory, skills, agents" />
-              <KVRow label="MCP servers" value="<config folder>/mcp.json and <project>/.vyme/mcp.json" />
-              <KVRow label="Custom prompts" value="<config folder>/prompts.custom/" />
-            </Card>
-          </div>
-        )}
+        {section === 'storage' && <StorageSection />}
 
         {section === 'backup' && config && <BackupSection config={config} />}
 
@@ -677,8 +692,8 @@ function DefaultModelsSection({ config }: { config: VymeConfig }) {
 
 function PromptsSection() {
   const showToast = useStore((s) => s.showToast);
-  const [list, setList] = useState<PromptFragment[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [list, setList] = useState<PromptFragment[]>(() => readCache<PromptFragment[]>('prompts') || []);
+  const [loading, setLoading] = useState(() => !readCache<PromptFragment[]>('prompts'));
   const [selected, setSelected] = useState<string | null>(null);
   const [content, setContent] = useState('');
   const [saving, setSaving] = useState(false);
@@ -687,10 +702,12 @@ function PromptsSection() {
     setLoading(true);
     try {
       const res = await getJson<PromptFragment[]>('/api/prompts');
-      setList(Array.isArray(res) ? res : []);
-      const pick = keepSelection && res.some((f) => f.name === keepSelection) ? keepSelection : null;
+      const listRes = Array.isArray(res) ? res : [];
+      setList(listRes);
+      writeCache('prompts', listRes);
+      const pick = keepSelection && listRes.some((f) => f.name === keepSelection) ? keepSelection : null;
       if (pick) {
-        const f = res.find((x) => x.name === pick)!;
+        const f = listRes.find((x) => x.name === pick)!;
         setSelected(pick);
         setContent(f.content);
       }
@@ -825,8 +842,8 @@ function PromptsSection() {
 // ---------------- Tools ----------------
 
 function ToolsSection() {
-  const [items, setItems] = useState<ToolCatalogItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<ToolCatalogItem[]>(() => readCache<ToolCatalogItem[]>('tools') || []);
+  const [loading, setLoading] = useState(() => !readCache<ToolCatalogItem[]>('tools'));
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('all');
@@ -834,7 +851,11 @@ function ToolsSection() {
 
   useEffect(() => {
     getJson<ToolCatalogItem[]>('/api/tools')
-      .then((res) => setItems(Array.isArray(res) ? res : []))
+      .then((res) => {
+        const list = Array.isArray(res) ? res : [];
+        setItems(list);
+        writeCache('tools', list);
+      })
       .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(false));
   }, []);
@@ -1078,13 +1099,18 @@ function PermissionsSection({ config }: { config: VymeConfig }) {
 // ---------------- Token statistics ----------------
 
 function TokenStatsSection() {
-  const [usage, setUsage] = useState<TokenUsage | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [usage, setUsage] = useState<TokenUsage | null>(() => readCache<TokenUsage>('usage'));
+  const [loading, setLoading] = useState(() => !readCache<TokenUsage>('usage'));
 
   useEffect(() => {
     getJson<TokenUsage>('/api/usage')
-      .then((u) => setUsage(u))
-      .catch(() => setUsage(null))
+      .then((u) => {
+        setUsage(u);
+        writeCache('usage', u);
+      })
+      .catch(() => {
+        if (!readCache<TokenUsage>('usage')) setUsage(null);
+      })
       .finally(() => setLoading(false));
   }, []);
 

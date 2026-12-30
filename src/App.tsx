@@ -1,10 +1,12 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useStore, type ToastKind } from './store';
 import { applyTheme, watchSystemTheme } from './lib/themes';
 import { isNativeApp, useServers } from './lib/servers';
 import { syncSystemBars } from './lib/platform';
-import { Spinner } from './components/ui';
+import { handleBackPress } from './lib/back';
+import { goBackOr, navDepthValue, navigate } from './lib/router';
+import { ConfirmDialog, Spinner } from './components/ui';
 import { ChatScreen } from './screens/ChatScreen';
 import { EditorScreen } from './screens/EditorScreen';
 import { TerminalScreen } from './screens/TerminalScreen';
@@ -55,7 +57,7 @@ function ToastHost() {
     ...toasts.map((t) => ({ id: t.id, kind: t.kind, message: t.message, dismissible: t.kind !== 'loading' })),
   ];
   return (
-    <div className="pointer-events-none fixed right-3 top-[calc(var(--safe-top)+12px)] z-[200] flex w-[min(320px,calc(100vw-24px))] flex-col items-end gap-2">
+    <div className="pointer-events-none fixed right-3 bottom-[calc(var(--safe-bottom)+12px)] z-[200] flex w-[min(320px,calc(100vw-24px))] flex-col items-end gap-2">
       {items.map((t) => (
         <div
           key={t.id}
@@ -95,6 +97,7 @@ export default function App() {
   const native = isNativeApp();
   const { active: activeServer } = useServers();
   const needsServerSetup = native && !activeServer;
+  const [exitOpen, setExitOpen] = useState(false);
 
   useEffect(() => {
     if (needsServerSetup) return;
@@ -163,22 +166,54 @@ export default function App() {
         });
         cleanups.push(() => void urlHandle.remove());
         const backHandle = await CapApp.addListener('backButton', () => {
+          // Close the topmost popup first (sheet, dialog, menu).
+          if (handleBackPress()) return;
           const state = useStore.getState();
-          if (state.settingsOpen) {
-            state.closeSettings();
-            return;
-          }
           if (state.drawerOpen) {
             state.setDrawerOpen(false);
             return;
           }
-          if (state.view !== 'chat' && state.view !== 'projects') {
+          if (state.settingsOpen) {
+            // Sub-page -> Settings list -> previous screen, same as the in-app back arrow.
+            if (state.settingsSection !== 'menu') {
+              goBackOr(() => state.openSettings('menu'));
+              return;
+            }
+            if (navDepthValue() > 0) {
+              window.history.back();
+              return;
+            }
+            state.closeSettings();
+            return;
+          }
+          // Sheets that live in the URL query (model, project files) close on back.
+          const url = new URL(window.location.href);
+          if (url.searchParams.has('model') || url.searchParams.has('files')) {
+            url.searchParams.delete('model');
+            url.searchParams.delete('files');
+            const search = url.searchParams.toString();
+            navigate(`${url.pathname}${search ? `?${search}` : ''}`, { replace: true });
+            return;
+          }
+          if (navDepthValue() > 0) {
+            window.history.back();
+            return;
+          }
+          if (state.view !== 'chat') {
             state.setView('chat');
             return;
           }
-          void CapApp.exitApp();
+          // On the chat screen with no history: ask before closing the app.
+          setExitOpen(true);
         });
         cleanups.push(() => void backHandle.remove());
+        // Coming back from the background: reconnect and refresh quietly, keep the current screen.
+        const stateHandle = await CapApp.addListener('appStateChange', ({ isActive }) => {
+          if (!isActive) return;
+          void useStore.getState().resume();
+          void syncSystemBars(document.documentElement.dataset.mode === 'light' ? 'light' : 'dark');
+        });
+        cleanups.push(() => void stateHandle.remove());
       } catch {
         /* plugin not available */
       }
@@ -228,6 +263,18 @@ export default function App() {
       </main>
       <Drawer />
       <ToastHost />
+      <ConfirmDialog
+        open={exitOpen}
+        title="Exit Vyme Agent?"
+        message="Do you want to close the app?"
+        confirmLabel="Exit"
+        destructive={false}
+        onCancel={() => setExitOpen(false)}
+        onConfirm={() => {
+          setExitOpen(false);
+          void import('@capacitor/app').then(({ App: CapApp }) => CapApp.exitApp()).catch(() => undefined);
+        }}
+      />
     </div>
   );
 }

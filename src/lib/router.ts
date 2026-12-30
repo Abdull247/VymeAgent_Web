@@ -2,6 +2,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 
 const CHANGE_EVENT = 'vyme:locationchange';
 const QUERY_STORAGE_PREFIX = 'vyme:query:';
+const LOCATION_KEY = 'vyme:lastLocation';
 
 export type ParsedRoute =
   | { name: 'root' }
@@ -67,6 +68,78 @@ export function settingsPath(section: string = 'menu'): string {
   return section && section !== 'menu' ? `/settings/${encodeURIComponent(section)}` : '/settings';
 }
 
+// ---------------- back stack depth ----------------
+
+function readDepth(state: unknown): number {
+  if (state && typeof state === 'object') {
+    const value = (state as { vymeDepth?: unknown }).vymeDepth;
+    if (typeof value === 'number' && value >= 0) return value;
+  }
+  return 0;
+}
+
+function readInitialDepth(): number {
+  try {
+    return readDepth(window.history.state);
+  } catch {
+    return 0;
+  }
+}
+
+let navDepth = typeof window !== 'undefined' ? readInitialDepth() : 0;
+
+/** Number of in-app screens the user can go back to. */
+export function navDepthValue(): number {
+  return navDepth;
+}
+
+/** Go back one in-app screen if possible, otherwise run the fallback. */
+export function goBackOr(fallback: () => void): void {
+  if (navDepth > 0) {
+    window.history.back();
+    return;
+  }
+  fallback();
+}
+
+/** Remember the last screen so the Android app can reopen it after a cold start. */
+function rememberLocation(): void {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    // Popup flags must not reopen a sheet on the next launch.
+    params.delete('model');
+    params.delete('files');
+    const search = params.toString();
+    window.localStorage.setItem(LOCATION_KEY, `${window.location.pathname}${search ? `?${search}` : ''}`);
+  } catch {
+    /* storage can be blocked */
+  }
+}
+
+/** On Android the WebView always starts at "/"; reopen the last screen instead. */
+export function restoreNativeLocation(): void {
+  try {
+    const path = window.location.pathname;
+    if (path !== '/' && path !== '' && path !== '/index.html') return;
+    const saved = window.localStorage.getItem(LOCATION_KEY);
+    if (!saved || !saved.startsWith('/')) return;
+    const target = new URL(saved, window.location.origin);
+    if (target.origin !== window.location.origin) return;
+    window.history.replaceState({ vymeDepth: 0 }, '', `${target.pathname}${target.search}`);
+    navDepth = 0;
+  } catch {
+    /* ignore */
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('popstate', (event) => {
+    const state = event.state ?? window.history.state;
+    navDepth = readDepth(state);
+    rememberLocation();
+  });
+}
+
 function rememberViewQuery(pathname: string, search: string): void {
   const route = parseRoute(pathname);
   if (route.name === 'editor' || route.name === 'terminal' || route.name === 'git') {
@@ -96,11 +169,16 @@ export function navigate(to: string, opts: { replace?: boolean } = {}): void {
   const current = window.location.pathname + window.location.search + window.location.hash;
   if (url === current) return;
   try {
-    if (opts.replace) window.history.replaceState(null, '', url);
-    else window.history.pushState(null, '', url);
+    if (opts.replace) {
+      window.history.replaceState({ ...(window.history.state || {}), vymeDepth: navDepth }, '', url);
+    } else {
+      navDepth += 1;
+      window.history.pushState({ vymeDepth: navDepth }, '', url);
+    }
   } catch {
     return;
   }
+  rememberLocation();
   const qIdx = url.indexOf('?');
   const pathname = qIdx >= 0 ? url.slice(0, qIdx) : url;
   const search = qIdx >= 0 ? url.slice(qIdx) : '';

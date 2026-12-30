@@ -6,6 +6,7 @@ import { useStore } from '../../store';
 import { ConfirmDialog, Segmented, Toggle } from '../../components/ui';
 import { Card, Field, LoadingBlock, ScopeBadge, SectionTitle, inputCls } from './common';
 import { cn } from '../../lib/utils';
+import { readCache, writeCache } from '../../lib/cache';
 
 interface FormState {
   originalName: string | null;
@@ -36,8 +37,8 @@ export function SkillsSection({
   initialScope = 'global',
 }: SkillsSectionProps = {}) {
   const showToast = useStore((s) => s.showToast);
-  const [skills, setSkills] = useState<SkillEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [skills, setSkills] = useState<SkillEntry[]>(() => readCache('skills') || []);
+  const [loading, setLoading] = useState(() => !readCache('skills'));
   const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<SkillEntry | null>(null);
@@ -47,6 +48,7 @@ export function SkillsSection({
     try {
       const res = await getJson<{ skills: SkillEntry[] }>('/api/skills');
       setSkills(res.skills || []);
+      writeCache('skills', res.skills || []);
     } catch (e) {
       showToast(`Could not load skills: ${(e as Error).message}`, 'error');
     } finally {

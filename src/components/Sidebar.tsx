@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Archive,
   Book,
@@ -431,14 +432,15 @@ export function SidebarPanel({ compact = false, onNavigate }: { compact?: boolea
           </button>
         </div>
       </div>
-      {/* Chat options menu */}
-      {menu && (
-        <>
-          <div className="fixed inset-0 z-[60]" onMouseDown={() => setMenu(null)} onContextMenu={(e) => e.preventDefault()} />
-          <div
-            className="fixed z-[61] w-[196px] overflow-hidden rounded-[12px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] py-1 shadow-2xl animate-pop"
-            style={{ top: menu.y, right: Math.max(8, window.innerWidth - menu.x) }}
-          >
+      {/* Chat options menu. Portaled so the mobile drawer's transform does not clip or shrink it. */}
+      {menu &&
+        createPortal(
+          <>
+            <div className="fixed inset-0 z-[60]" onMouseDown={() => setMenu(null)} onContextMenu={(e) => e.preventDefault()} />
+            <div
+              className="fixed z-[61] w-[196px] overflow-hidden rounded-[12px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] py-1 shadow-2xl animate-pop"
+              style={{ top: Math.min(menu.y, window.innerHeight - 210), right: Math.max(8, window.innerWidth - menu.x) }}
+            >
             <div className="truncate px-3 pb-1 pt-1 font-interface text-[11px] text-[var(--vyme-muted)]">{menu.session.title || 'New Chat'}</div>
             <MenuRow
               icon={<Pencil size={15} />}
@@ -475,9 +477,10 @@ export function SidebarPanel({ compact = false, onNavigate }: { compact?: boolea
                 setMenu(null);
               }}
             />
-          </div>
-        </>
-      )}
+            </div>
+          </>,
+          document.body,
+        )}
 
       <Sheet
         open={Boolean(renameTarget)}

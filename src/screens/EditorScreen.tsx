@@ -22,7 +22,9 @@ import { getJson, putJson } from '../lib/api';
 import { updateQuery } from '../lib/router';
 import { cn, baseName } from '../lib/utils';
 import { Markdown } from '../components/Markdown';
+import { FileTree } from '../components/FileTree';
 import { ConfirmDialog, Spinner } from '../components/ui';
+import { readCache, writeCache } from '../lib/cache';
 
 interface OpenFile {
   path: string;
@@ -110,7 +112,7 @@ export function EditorScreen() {
   const health = useStore((s) => s.health);
   const settings = useStore((s) => s.config?.settings);
 
-  const [tree, setTree] = useState<FileNode | null>(null);
+  const [tree, setTree] = useState<FileNode | null>(() => readCache<FileNode>('fs:tree'));
   const [treeLoading, setTreeLoading] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showTree, setShowTree] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 900 : true));
@@ -132,6 +134,7 @@ export function EditorScreen() {
     try {
       const res = await getJson<FileNode>('/api/fs/tree');
       setTree(res);
+      writeCache('fs:tree', res);
       if (res.children) {
         setExpanded((prev) => {
           if (prev.size > 0) return prev;
@@ -360,28 +363,22 @@ export function EditorScreen() {
                 </div>
               )}
               <div className="min-h-0 flex-1 overflow-y-auto pb-4 pt-1">
-                {tree?.children?.map((node) => (
-                  <TreeNode
-                    key={node.path}
-                    node={node}
-                    depth={0}
-                    expanded={expanded}
-                    activePath={activePath}
-                    dirtyPaths={new Set(files.filter((f) => f.content !== f.original).map((f) => f.path))}
-                    onToggle={(p) =>
-                      setExpanded((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(p)) next.delete(p);
-                        else next.add(p);
-                        return next;
-                      })
-                    }
-                    onOpen={(p) => void openFile(p)}
-                  />
-                ))}
-                {tree && (!tree.children || tree.children.length === 0) && (
-                  <div className="px-4 py-3 font-sans-app text-[12.5px] text-[var(--vyme-muted)]">Workspace is empty</div>
-                )}
+                <FileTree
+                  tree={tree}
+                  expanded={expanded}
+                  activePath={activePath}
+                  dirtyPaths={new Set(files.filter((f) => f.content !== f.original).map((f) => f.path))}
+                  onToggle={(p) =>
+                    setExpanded((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(p)) next.delete(p);
+                      else next.add(p);
+                      return next;
+                    })
+                  }
+                  onOpen={(node) => void openFile(node.path)}
+                  onChanged={loadTree}
+                />
               </div>
             </aside>
           </>
@@ -596,78 +593,6 @@ function ToolbarBtn({
       )}
     >
       {children}
-    </button>
-  );
-}
-
-function TreeNode({
-  node,
-  depth,
-  expanded,
-  activePath,
-  dirtyPaths,
-  onToggle,
-  onOpen,
-}: {
-  node: FileNode;
-  depth: number;
-  expanded: Set<string>;
-  activePath: string | null;
-  dirtyPaths: Set<string>;
-  onToggle: (path: string) => void;
-  onOpen: (path: string) => void;
-}) {
-  const pad = 8 + depth * 12;
-  if (node.type === 'dir') {
-    const open = expanded.has(node.path);
-    const children = node.children || [];
-    return (
-      <div>
-        <button
-          type="button"
-          onClick={() => onToggle(node.path)}
-          className="flex h-[26px] w-full items-center gap-1 pr-2 text-left hover:bg-white/[0.05]"
-          style={{ paddingLeft: pad }}
-        >
-          {open ? <ChevronDown size={14} className="shrink-0 text-[var(--vyme-muted)]" /> : <ChevronRight size={14} className="shrink-0 text-[var(--vyme-muted)]" />}
-          {open ? <FolderOpen size={14} className="shrink-0 text-[#8fb4db]" /> : <Folder size={14} className="shrink-0 text-[#8fb4db]" />}
-          <span className="truncate font-interface text-[12.5px] text-[var(--vyme-text-2)]">{node.name}</span>
-        </button>
-        {open &&
-          children
-            .slice()
-            .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1))
-            .map((child) => (
-              <TreeNode
-                key={child.path}
-                node={child}
-                depth={depth + 1}
-                expanded={expanded}
-                activePath={activePath}
-                dirtyPaths={dirtyPaths}
-                onToggle={onToggle}
-                onOpen={onOpen}
-              />
-            ))}
-        {open && children.length === 0 && (
-          <div className="h-[24px] font-sans-app text-[11.5px] italic text-[var(--vyme-subtle)]" style={{ paddingLeft: pad + 20 }}>
-            empty
-          </div>
-        )}
-      </div>
-    );
-  }
-  const active = node.path === activePath;
-  return (
-    <button
-      type="button"
-      onClick={() => onOpen(node.path)}
-      className={cn('flex h-[26px] w-full items-center gap-1.5 pr-2 text-left hover:bg-white/[0.05]', active && 'bg-white/[0.08]')}
-      style={{ paddingLeft: pad + 18 }}
-    >
-      <FileText size={13} className="shrink-0" style={{ color: fileIconColor(node.name) }} />
-      <span className={cn('truncate font-interface text-[12.5px]', active ? 'text-[var(--vyme-text)]' : 'text-[var(--vyme-text-2)]')}>{node.name}</span>
-      {dirtyPaths.has(node.path) && <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--vyme-blue)]" />}
     </button>
   );
 }

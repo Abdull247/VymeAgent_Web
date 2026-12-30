@@ -16,7 +16,7 @@ import type {
   WorkspaceInfo,
 } from '@shared/types';
 import { deleteJson, getJson, patchJson, postJson, putJson } from './lib/api';
-import { connectWs, onWsClose, onWsEvent, onWsOpen, sendWs } from './lib/ws';
+import { connectWs, onWsClose, onWsEvent, onWsOpen, reconnectWs, sendWs } from './lib/ws';
 import { chatPath, connectorsPath, marketplacePath, navigate, parseRoute, savedViewQuery, settingsPath, skillsPath } from './lib/router';
 import { readCache, removeCache, writeCache } from './lib/cache';
 
@@ -86,18 +86,21 @@ export interface ChatState {
   drawerOpen: boolean;
   settingsOpen: boolean;
   settingsSection: string;
+  /** True when Settings was opened from the mobile drawer, so Back reopens it. */
+  restoreDrawerOnBack: boolean;
   uiAppMode: AppMode;
   sidebarOpen: boolean;
   openFileRequest: { path: string; ts: number } | null;
 
   init: () => Promise<void>;
+  resume: () => Promise<void>;
   refreshConfig: () => Promise<void>;
   refreshWorkspaces: () => Promise<void>;
   switchWorkspace: (name: string) => Promise<void>;
   createWorkspace: (name: string) => Promise<void>;
   deleteWorkspace: (name: string) => Promise<void>;
-  refreshSessions: () => Promise<void>;
-  selectSession: (id: string, opts?: { updateUrl?: boolean }) => Promise<void>;
+  refreshSessions: (opts?: { background?: boolean }) => Promise<void>;
+  selectSession: (id: string, opts?: { updateUrl?: boolean; background?: boolean }) => Promise<void>;
   newSession: (appMode?: AppMode) => Promise<void>;
   deleteSession: (id: string) => Promise<boolean>;
   editMessage: (sessionId: string, messageId: string, content: string) => Promise<void>;
@@ -377,23 +380,25 @@ export const useStore = create<ChatState>((set, get) => {
   function applyLocationFromUrl(): void {
     const route = parseRoute();
     const state = get();
+    const drawer = state.restoreDrawerOnBack;
     if (route.name === 'settings') {
+      // Keep restoreDrawerOnBack: Back inside Settings must still reopen the drawer at the end.
       set({ settingsOpen: true, settingsSection: route.section === 'menu' ? 'menu' : route.section, drawerOpen: false });
       return;
     }
     if (route.name === 'editor' || route.name === 'terminal' || route.name === 'git') {
-      set({ settingsOpen: false, view: route.name, drawerOpen: false });
+      set({ settingsOpen: false, view: route.name, drawerOpen: drawer, restoreDrawerOnBack: false });
       return;
     }
     if (route.name === 'projects') {
-      set({ settingsOpen: false, view: 'projects', drawerOpen: false });
+      set({ settingsOpen: false, view: 'projects', drawerOpen: drawer, restoreDrawerOnBack: false });
       return;
     }
     if (route.name === 'skills' || route.name === 'marketplace' || route.name === 'connectors' || route.name === 'connectorChats') {
-      set({ settingsOpen: false, view: route.name, drawerOpen: false });
+      set({ settingsOpen: false, view: route.name, drawerOpen: drawer, restoreDrawerOnBack: false });
       return;
     }
-    set({ settingsOpen: false, view: 'chat', drawerOpen: false });
+    set({ settingsOpen: false, view: 'chat', drawerOpen: drawer, restoreDrawerOnBack: false });
     if (route.name === 'chat' && route.sessionId) {
       if (route.sessionId !== state.activeSessionId) void get().selectSession(route.sessionId, { updateUrl: false });
     } else if (!state.activeSessionId) {
@@ -413,10 +418,11 @@ export const useStore = create<ChatState>((set, get) => {
       set({ connected: true });
       // Ask for a fresh run snapshot right away so turns that kept running while offline resume cleanly.
       sendWs({ type: 'sync_request' });
+      // Background refresh only: never change the current screen, drawer or open sheets.
       void get().refreshConfig();
-      void get().refreshSessions();
+      void get().refreshSessions({ background: true });
       const active = get().activeSessionId;
-      if (active) void get().selectSession(active);
+      if (active) void get().selectSession(active, { updateUrl: false, background: true });
     });
     onWsClose(() => set({ connected: false }));
   }
@@ -448,6 +454,7 @@ export const useStore = create<ChatState>((set, get) => {
     drawerOpen: false,
     settingsOpen: false,
     settingsSection: 'menu',
+    restoreDrawerOnBack: false,
     uiAppMode: 'CODE',
     sidebarOpen: false,
     openFileRequest: null,
@@ -460,12 +467,19 @@ export const useStore = create<ChatState>((set, get) => {
       const cachedConfig = readCache<VymeConfig>('config');
       const cachedWorkspaces = readCache<{ workspaces: WorkspaceInfo[] }>('workspaces');
       const cachedSessions = readCache<ChatSession[]>('sessions');
-      if (cachedHealth || cachedConfig || cachedWorkspaces?.workspaces || cachedSessions) {
+      // Restore the last opened chat detail at once so a cold start (especially on Android) shows the chat.
+      const startRoute = parseRoute();
+      const cachedDetail =
+        startRoute.name === 'chat' && startRoute.sessionId ? readCache<SessionDetail>(`session:${startRoute.sessionId}`) : null;
+      if (cachedHealth || cachedConfig || cachedWorkspaces?.workspaces || cachedSessions || cachedDetail?.session) {
         set({
           ...(cachedHealth && !get().health ? { health: cachedHealth } : {}),
           ...(cachedConfig && !get().config ? { config: cachedConfig } : {}),
           ...(cachedWorkspaces?.workspaces ? { workspaces: cachedWorkspaces.workspaces } : {}),
           ...(cachedSessions ? { sessions: sortSessions(cachedSessions) } : {}),
+          ...(cachedDetail?.session
+            ? { activeSessionId: cachedDetail.session.id, detail: cachedDetail, uiAppMode: cachedDetail.session.appMode }
+            : {}),
         });
       }
       bindWs();
@@ -491,6 +505,14 @@ export const useStore = create<ChatState>((set, get) => {
       } else if (route.name === 'skills' || route.name === 'marketplace' || route.name === 'connectors' || route.name === 'connectorChats') {
         set({ settingsOpen: false, view: route.name, drawerOpen: false });
       }
+    },
+
+    /** Quietly refresh after the app returns from the background. UI state stays as it was. */
+    async resume() {
+      reconnectWs();
+      await Promise.all([get().refreshConfig(), get().refreshWorkspaces(), get().refreshSessions({ background: true })]);
+      const active = get().activeSessionId;
+      if (active) await get().selectSession(active, { updateUrl: false, background: true });
     },
 
     async refreshConfig() {
@@ -539,13 +561,23 @@ export const useStore = create<ChatState>((set, get) => {
       }
     },
 
-    async refreshSessions() {
+    async refreshSessions(opts) {
+      const background = opts?.background === true;
       try {
         const json = await getJson<{ sessions: ChatSession[] } | ChatSession[]>('/api/sessions');
         const all = Array.isArray(json) ? json : (json as unknown as { sessions: ChatSession[] }).sessions || [];
         const sessions = sortSessions(all);
         writeCache('sessions', sessions);
         const state = get();
+        if (background) {
+          // Update the list and the active chat's header only. Never navigate or change open sheets.
+          set({ sessions });
+          if (state.detail) {
+            const fresh = sessions.find((s) => s.id === state.detail?.session.id);
+            if (fresh) set({ detail: { ...state.detail, session: fresh } });
+          }
+          return;
+        }
         const route = parseRoute();
         const onChatRoute = route.name === 'chat' || route.name === 'root';
         const routeSessionId = route.name === 'chat' ? route.sessionId : undefined;
@@ -593,8 +625,9 @@ export const useStore = create<ChatState>((set, get) => {
 
     async selectSession(id, opts) {
       const updateUrl = opts?.updateUrl !== false;
+      const background = opts?.background === true;
       const cached = readCache<SessionDetail>(`session:${id}`);
-      if (cached?.session && updateUrl) {
+      if (!background && cached?.session && updateUrl) {
         // Show the cached chat at once; the fresh copy replaces it when it arrives.
         set({
           activeSessionId: id,
@@ -612,17 +645,24 @@ export const useStore = create<ChatState>((set, get) => {
         const running = { ...state.running };
         if (res.running) running[id] = true;
         else delete running[id];
+        if (background) {
+          // Quiet refresh: skip if the user moved to another chat or screen while loading.
+          if (get().activeSessionId !== id) return;
+          set({ detail: res.detail, running, uiAppMode: res.detail.session.appMode });
+          writeCache(`session:${id}`, res.detail);
+          return;
+        }
         set({
           activeSessionId: id,
           detail: res.detail,
           running,
           uiAppMode: res.detail.session.appMode,
-          drawerOpen: false,
-          ...(updateUrl ? { view: 'chat' as const, settingsOpen: false } : {}),
+          ...(updateUrl ? { drawerOpen: false, view: 'chat' as const, settingsOpen: false } : {}),
         });
         writeCache(`session:${id}`, res.detail);
         if (updateUrl) navigate(chatPath(id));
       } catch (e) {
+        if (background) return;
         if (updateUrl) {
           get().showToast(`Could not open session: ${(e as Error).message}`, 'error');
           if (!cached?.session) {
@@ -844,14 +884,24 @@ export const useStore = create<ChatState>((set, get) => {
 
     openSettings(section = 'menu') {
       const next = section || 'menu';
-      const wasOpen = get().settingsOpen;
-      set({ settingsOpen: true, settingsSection: next, drawerOpen: false });
-      navigate(settingsPath(next), { replace: wasOpen });
+      const current = get();
+      const wasOpen = current.settingsOpen;
+      set({
+        settingsOpen: true,
+        settingsSection: next,
+        drawerOpen: false,
+        ...(wasOpen ? {} : { restoreDrawerOnBack: current.drawerOpen }),
+      });
+      // Opening a sub-page pushes a new history entry so Back returns to the Settings list.
+      // Going back to the list (fallback when there is no history) replaces the entry.
+      const replace = wasOpen && (next === 'menu' || next === current.settingsSection);
+      navigate(settingsPath(next), { replace });
     },
 
     closeSettings() {
       const state = get();
-      set({ settingsOpen: false, settingsSection: 'menu' });
+      const drawer = state.restoreDrawerOnBack;
+      set({ settingsOpen: false, settingsSection: 'menu', restoreDrawerOnBack: false, drawerOpen: drawer });
       if (state.view === 'editor' || state.view === 'terminal' || state.view === 'git') {
         navigate(`/${state.view}${savedViewQuery(`/${state.view}`)}`, { replace: true });
       } else {

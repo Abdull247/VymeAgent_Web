@@ -458,19 +458,40 @@ img {
   }
 }
 
-/* Right-anchored toast slide in */
+/* Bottom-right toast slide in */
 @keyframes vyme-toast-in {
   from {
     opacity: 0;
-    transform: translateX(18px) scale(0.98);
+    transform: translate(14px, 12px) scale(0.98);
   }
   to {
     opacity: 1;
-    transform: translateX(0) scale(1);
+    transform: translate(0, 0) scale(1);
   }
 }
 .animate-toast-in {
-  animation: vyme-toast-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: vyme-toast-in 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Native text selection: off for controls and chrome, on for chat text and editors */
+html[data-native='true'] body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+html[data-native='true'] input,
+html[data-native='true'] textarea,
+html[data-native='true'] [contenteditable='true'],
+html[data-native='true'] .selectable,
+html[data-native='true'] .md-body,
+html[data-native='true'] .md-body *,
+html[data-native='true'] .xterm,
+html[data-native='true'] .xterm *,
+html[data-native='true'] .monaco-editor,
+html[data-native='true'] .monaco-editor * {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 /* Native-like tap feedback on rows */
@@ -661,6 +682,14 @@ input[type='range'] {
 }
 .settings-page {
   animation: vyme-settings-in 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.settings-screen {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease-out;
+  will-change: transform, opacity;
+}
+.settings-screen-closing {
+  transform: translateX(18px);
+  opacity: 0;
 }
 .settings-item {
   transition: background-color 180ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);

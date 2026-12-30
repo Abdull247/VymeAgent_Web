@@ -64,6 +64,34 @@ function open(): void {
   };
 }
 
+/**
+ * Reconnect right away (used when the app returns from the background).
+ * The old socket is dropped so a stale connection from before the pause
+ * cannot keep the UI offline.
+ */
+export function reconnectWs(force = false): void {
+  started = true;
+  if (!force && socket && socket.readyState === WebSocket.OPEN) return;
+  if (reconnectTimer != null) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  reconnectDelay = 600;
+  const old = socket;
+  socket = null;
+  if (old) {
+    old.onclose = null;
+    old.onerror = null;
+    old.onmessage = null;
+    try {
+      old.close();
+    } catch {
+      /* ignore */
+    }
+  }
+  open();
+}
+
 function scheduleReconnect(): void {
   if (reconnectTimer != null) return;
   reconnectTimer = window.setTimeout(() => {

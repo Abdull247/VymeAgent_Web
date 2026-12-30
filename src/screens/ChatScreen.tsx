@@ -7,7 +7,7 @@ import { Composer } from '../components/Composer';
 import { ModelSheet } from '../components/ModelSheet';
 import { ProjectFilesSheet } from '../components/ProjectFilesSheet';
 import { PermissionPanel, PlanApprovalPanel, QuestionPanel, TodoBar } from '../components/Panels';
-import { ConfirmDialog, Sheet, IconButton } from '../components/ui';
+import { ConfirmDialog, Sheet, IconButton, Spinner } from '../components/ui';
 import { getJson } from '../lib/api';
 import { useQueryFlag } from '../lib/router';
 import { cn } from '../lib/utils';
@@ -119,7 +119,7 @@ export function ChatScreen() {
   if (!session) {
     return (
       <div className="flex h-full items-center justify-center bg-[var(--vyme-bg)] text-[var(--vyme-muted)]">
-        <span className="font-interface text-[14px]">Loading…</span>
+        <Spinner size={44} className="text-[var(--vyme-muted)]" />
       </div>
     );
   }

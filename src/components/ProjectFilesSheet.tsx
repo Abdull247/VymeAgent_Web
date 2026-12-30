@@ -5,6 +5,7 @@ import { getJson } from '../lib/api';
 import { useStore } from '../store';
 import { Sheet, Spinner } from './ui';
 import { cn } from '../lib/utils';
+import { readCache, writeCache } from '../lib/cache';
 
 function flatten(nodes: FileNode[], prefix = ''): { path: string; name: string; depth: number; type: 'file' | 'dir' }[] {
   const out: { path: string; name: string; depth: number; type: 'file' | 'dir' }[] = [];
@@ -18,7 +19,8 @@ function flatten(nodes: FileNode[], prefix = ''): { path: string; name: string; 
 }
 
 export function ProjectFilesSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [tree, setTree] = useState<FileNode | null>(null);
+  // Show the cached tree at once, then refresh it in the background.
+  const [tree, setTree] = useState<FileNode | null>(() => readCache<FileNode>('fs:tree'));
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -29,8 +31,9 @@ export function ProjectFilesSheet({ open, onClose }: { open: boolean; onClose: (
     try {
       const data = await getJson<FileNode>('/api/fs/tree');
       setTree(data);
+      writeCache('fs:tree', data);
     } catch {
-      setTree(null);
+      if (!readCache<FileNode>('fs:tree')) setTree(null);
     } finally {
       setLoading(false);
     }

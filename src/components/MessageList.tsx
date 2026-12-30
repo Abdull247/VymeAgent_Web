@@ -284,7 +284,7 @@ function UserBubble({ message }: { message: UserMessage }) {
         <div className="relative">
           <div
             ref={textRef}
-            className={cn('whitespace-pre-wrap break-words', overflowing && !expanded && 'max-h-[160px] overflow-hidden')}
+            className={cn('selectable whitespace-pre-wrap break-words', overflowing && !expanded && 'max-h-[160px] overflow-hidden')}
           >
             {message.content}
           </div>

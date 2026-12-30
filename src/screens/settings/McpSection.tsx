@@ -6,6 +6,7 @@ import { useStore } from '../../store';
 import { ConfirmDialog, Segmented, Spinner, Toggle } from '../../components/ui';
 import { Card, Field, LoadingBlock, ScopeBadge, SectionTitle, inputCls } from './common';
 import { cn } from '../../lib/utils';
+import { readCache, writeCache } from '../../lib/cache';
 
 interface McpStateResponse {
   servers?: (McpServerEntry & { status: McpServerStatus })[];
@@ -60,8 +61,8 @@ function statusColor(state: McpServerStatus['state']): string {
 
 export function McpSection() {
   const showToast = useStore((s) => s.showToast);
-  const [servers, setServers] = useState<(McpServerEntry & { status: McpServerStatus })[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [servers, setServers] = useState<(McpServerEntry & { status: McpServerStatus })[]>(() => readCache('mcp') || []);
+  const [loading, setLoading] = useState(() => !readCache('mcp'));
   const [reloading, setReloading] = useState(false);
   const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
@@ -71,6 +72,7 @@ export function McpSection() {
     try {
       const res = await getJson<McpStateResponse>('/api/mcp');
       setServers(res.servers || []);
+      writeCache('mcp', res.servers || []);
     } catch (e) {
       showToast(`Could not load MCP servers: ${(e as Error).message}`, 'error');
     } finally {

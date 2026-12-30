@@ -6,6 +6,7 @@ import { useStore } from '../../store';
 import { ConfirmDialog, Segmented, Toggle } from '../../components/ui';
 import { Card, Field, LoadingBlock, ScopeBadge, SectionTitle, inputCls } from './common';
 import { cn } from '../../lib/utils';
+import { readCache, writeCache } from '../../lib/cache';
 
 interface FormState {
   originalName: string | null;
@@ -23,8 +24,8 @@ interface FormState {
 export function SubAgentsSection() {
   const showToast = useStore((s) => s.showToast);
   const config = useStore((s) => s.config);
-  const [agents, setAgents] = useState<AgentDefinitionEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [agents, setAgents] = useState<AgentDefinitionEntry[]>(() => readCache('subagents') || []);
+  const [loading, setLoading] = useState(() => !readCache('subagents'));
   const [form, setForm] = useState<FormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AgentDefinitionEntry | null>(null);
@@ -33,6 +34,7 @@ export function SubAgentsSection() {
     try {
       const res = await getJson<{ agents: AgentDefinitionEntry[] }>('/api/agents');
       setAgents(res.agents || []);
+      writeCache('subagents', res.agents || []);
     } catch (e) {
       showToast(`Could not load subagents: ${(e as Error).message}`, 'error');
     } finally {
