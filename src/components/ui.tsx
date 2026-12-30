@@ -190,6 +190,7 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel = 'Delete',
+  pendingLabel,
   onConfirm,
   onCancel,
   destructive = true,
@@ -198,30 +199,66 @@ export function ConfirmDialog({
   title: string;
   message: string;
   confirmLabel?: string;
-  onConfirm: () => void;
+  pendingLabel?: string;
+  onConfirm: () => void | Promise<void>;
   onCancel: () => void;
   destructive?: boolean;
 }) {
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    if (!open) setPending(false);
+  }, [open]);
+
   if (!open) return null;
+
+  const handleConfirm = async () => {
+    if (pending) return;
+    let result: void | Promise<void>;
+    try {
+      result = onConfirm();
+    } catch {
+      setPending(false);
+      return;
+    }
+    if (result && typeof (result as Promise<void>).then === 'function') {
+      setPending(true);
+      try {
+        await result;
+      } catch {
+        /* the caller shows the error toast */
+      } finally {
+        setPending(false);
+      }
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[80] flex items-center justify-center p-5">
-      <div className="absolute inset-0 bg-black/60" onClick={onCancel} />
+      <div className="absolute inset-0 bg-black/60" onClick={() => !pending && onCancel()} />
       <div className="relative z-10 w-full max-w-sm rounded-[20px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] p-5 shadow-2xl animate-pop">
         <h3 className="font-serif-app text-[19px] font-semibold">{title}</h3>
         <p className="mt-2 text-[14px] leading-relaxed text-[var(--vyme-text-2)]">{message}</p>
         <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onCancel} className="rounded-full px-4 py-2 text-[14px] text-[var(--vyme-text-2)] hover:bg-white/8">
+          <button
+            type="button"
+            disabled={pending}
+            onClick={onCancel}
+            className="rounded-full px-4 py-2 text-[14px] text-[var(--vyme-text-2)] hover:bg-white/8 disabled:opacity-40"
+          >
             Cancel
           </button>
           <button
             type="button"
-            onClick={onConfirm}
+            disabled={pending}
+            onClick={() => void handleConfirm()}
             className={cn(
-              'rounded-full px-4 py-2 text-[14px] font-medium',
+              'inline-flex min-w-[92px] items-center justify-center gap-1.5 rounded-full px-4 py-2 text-[14px] font-medium disabled:opacity-80',
               destructive ? 'bg-[#f87171]/15 text-[#f87171] hover:bg-[#f87171]/25' : 'bg-white text-black hover:bg-white/90',
             )}
           >
-            {confirmLabel}
+            {pending && <Spinner size={14} />}
+            {pending ? `${pendingLabel || confirmLabel}…` : confirmLabel}
           </button>
         </div>
       </div>

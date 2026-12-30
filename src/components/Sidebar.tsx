@@ -4,6 +4,7 @@ import {
   Book,
   Check,
   ChevronDown,
+  ChevronRight,
   Code2,
   Download,
   Folder,
@@ -24,11 +25,50 @@ import {
 } from 'lucide-react';
 import type { AppMode, ChatSession, WorkspaceInfo } from '@shared/types';
 import { useStore } from '../store';
-import { ConfirmDialog, Sheet } from './ui';
+import { Collapse, ConfirmDialog, Sheet } from './ui';
 import { cn, timeAgo } from '../lib/utils';
 import { getJson } from '../lib/api';
 
 type InfoSheet = 'projects' | 'environments' | null;
+
+const COLLAPSED_GROUPS_KEY = 'vyme:collapsedChatGroups';
+
+function startOfDay(d: Date): number {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/** Group key for a chat: today, yesterday, or a local YYYY-MM-DD day. */
+function sessionDayKey(ms: number, now: Date): string {
+  const d = new Date(ms);
+  const days = Math.round((startOfDay(now) - startOfDay(d)) / 86_400_000);
+  if (days <= 0) return 'today';
+  if (days === 1) return 'yesterday';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function sessionDayLabel(key: string, ms: number): string {
+  if (key === 'today') return 'Today';
+  if (key === 'yesterday') return 'Yesterday';
+  const d = new Date(ms);
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}-${d.getFullYear()}`;
+}
+
+function readCollapsedGroups(): Record<string, boolean> {
+  try {
+    const raw = window.localStorage.getItem(COLLAPSED_GROUPS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Older day groups start collapsed; Today and Yesterday start open. */
+function defaultCollapsed(key: string, hasActive: boolean): boolean {
+  if (hasActive) return false;
+  return key !== 'today' && key !== 'yesterday';
+}
 
 interface MenuAnchor {
   session: ChatSession;
@@ -53,6 +93,8 @@ export function SidebarPanel({ compact = false, onNavigate }: { compact?: boolea
   const openSettings = useStore((s) => s.openSettings);
   const health = useStore((s) => s.health);
   const showToast = useStore((s) => s.showToast);
+  const updateToast = useStore((s) => s.updateToast);
+  const dismissToast = useStore((s) => s.dismissToast);
   const workspaces = useStore((s) => s.workspaces);
   const switchWorkspace = useStore((s) => s.switchWorkspace);
   const createWorkspace = useStore((s) => s.createWorkspace);
@@ -70,6 +112,7 @@ export function SidebarPanel({ compact = false, onNavigate }: { compact?: boolea
   const [newProjectName, setNewProjectName] = useState('');
   const [creatingProject, setCreatingProject] = useState(false);
   const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] = useState<WorkspaceInfo | null>(null);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(readCollapsedGroups);
 
   const menuRef = useRef<HTMLDivElement>(null);
   const activeWorkspace = workspaces.find((w) => w.active)?.name || health?.workspaceName || 'default';
@@ -77,6 +120,14 @@ export function SidebarPanel({ compact = false, onNavigate }: { compact?: boolea
   const go = (fn: () => void) => {
     fn();
     onNavigate?.();
+  };
+
+  const openChat = async (s: ChatSession) => {
+    onNavigate?.();
+    if (s.id === activeSessionId && !settingsOpen && view === 'chat') return;
+    const toastId = showToast(`Opening "${s.title || 'New Chat'}"…`, 'loading');
+    await selectSession(s.id);
+    dismissToast(toastId);
   };
 
   const openMenu = (session: ChatSession, el: HTMLElement) => {
@@ -91,6 +142,45 @@ export function SidebarPanel({ compact = false, onNavigate }: { compact?: boolea
       .filter((s) => !q || (s.title || '').toLowerCase().includes(q))
       .sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || b.updatedAt - a.updatedAt);
   }, [sessions, uiAppMode, query]);
+
+  const searching = query.trim().length > 0;
+
+  const groups = useMemo(() => {
+    const now = new Date();
+    const map = new Map<string, { key: string; label: string; latest: number; sessions: ChatSession[] }>();
+    for (const s of visible) {
+      const key = sessionDayKey(s.updatedAt, now);
+      let group = map.get(key);
+      if (!group) {
+        group = { key, label: sessionDayLabel(key, s.updatedAt), latest: s.updatedAt, sessions: [] };
+        map.set(key, group);
+      }
+      group.latest = Math.max(group.latest, s.updatedAt);
+      group.sessions.push(s);
+    }
+    return Array.from(map.values()).sort((a, b) => b.latest - a.latest);
+  }, [visible]);
+
+  const isGroupCollapsed = (key: string, hasActive: boolean): boolean => {
+    if (searching) return false;
+    const stored = collapsedGroups[key];
+    if (typeof stored === 'boolean') return stored;
+    return defaultCollapsed(key, hasActive);
+  };
+
+  const toggleGroup = (key: string, hasActive: boolean) => {
+    setCollapsedGroups((prev) => {
+      const stored = prev[key];
+      const currently = searching ? false : typeof stored === 'boolean' ? stored : defaultCollapsed(key, hasActive);
+      const next = { ...prev, [key]: !currently };
+      try {
+        window.localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
 
   const submitNewProject = async () => {
     const name = newProjectName.trim();
@@ -243,52 +333,76 @@ export function SidebarPanel({ compact = false, onNavigate }: { compact?: boolea
             {visible.length === 0 && (
               <div className="px-2 py-3 font-sans-app text-[12px] text-[var(--vyme-muted)]">{query ? 'No chats match' : 'No chats yet'}</div>
             )}
-            {visible.map((s) => {
-              const active = s.id === activeSessionId && !settingsOpen;
-              const running = Boolean(runningMap[s.id]);
+            {groups.map((group) => {
+              const hasActive = group.sessions.some((s) => s.id === activeSessionId);
+              const collapsed = isGroupCollapsed(group.key, hasActive);
               return (
-                <div
-                  key={s.id}
-                  className={cn(
-                    'group relative flex h-8 items-center rounded-md pl-2 pr-1 transition-colors',
-                    active ? 'bg-white/[0.1]' : 'hover:bg-white/[0.06]',
-                  )}
-                >
+                <div key={group.key} className="mb-0.5">
                   <button
                     type="button"
-                    onClick={() => go(() => void selectSession(s.id))}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left"
+                    onClick={() => toggleGroup(group.key, hasActive)}
+                    aria-expanded={!collapsed}
+                    className="flex w-full items-center gap-1 rounded-md px-2 pb-1 pt-2 text-left font-interface text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--vyme-muted)] transition hover:text-[var(--vyme-text)]"
                   >
-                    {running ? (
-                      <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#4ade80]" />
-                    ) : s.isPinned ? (
-                      <Pin size={11} className="shrink-0 text-[var(--vyme-muted)]" />
-                    ) : null}
-                    <span className={cn('min-w-0 flex-1 truncate font-sans-app text-[13px]', active ? 'text-[var(--vyme-text)]' : 'text-[var(--vyme-text-2)] group-hover:text-[var(--vyme-text)]')}>
-                      {s.title || 'New Chat'}
-                    </span>
+                    <ChevronRight
+                      size={12}
+                      strokeWidth={2.2}
+                      className={cn('shrink-0 transition-transform duration-200', !collapsed && 'rotate-90')}
+                    />
+                    <span className="truncate">{group.label}</span>
+                    <span className="ml-auto font-mono-app text-[10.5px] tracking-normal text-[var(--vyme-subtle)]">{group.sessions.length}</span>
                   </button>
-                  <span className="hidden shrink-0 font-mono-app text-[10.5px] text-[var(--vyme-subtle)] group-hover:hidden md:block">{timeAgo(s.updatedAt)}</span>
-                  <div className="flex shrink-0 items-center transition-opacity md:opacity-0 md:group-hover:opacity-100">
-                    <button
-                      type="button"
-                      aria-label={s.isPinned ? 'Unpin chat' : 'Pin chat'}
-                      title={s.isPinned ? 'Unpin' : 'Pin'}
-                      onClick={() => void patchSession(s.id, { isPinned: !s.isPinned })}
-                      className="flex h-6 w-6 items-center justify-center rounded text-[var(--vyme-muted)] transition hover:bg-white/10 hover:text-white"
-                    >
-                      {s.isPinned ? <PinOff size={13} /> : <Pin size={13} />}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Chat options"
-                      title="Options"
-                      onClick={(e) => openMenu(s, e.currentTarget)}
-                      className="flex h-6 w-6 items-center justify-center rounded text-[var(--vyme-muted)] transition hover:bg-white/10 hover:text-white"
-                    >
-                      <MoreHorizontal size={14} />
-                    </button>
-                  </div>
+                  <Collapse open={!collapsed}>
+                    {group.sessions.map((s) => {
+                      const active = s.id === activeSessionId && !settingsOpen;
+                      const running = Boolean(runningMap[s.id]);
+                      return (
+                        <div
+                          key={s.id}
+                          className={cn(
+                            'tap-row group relative flex h-8 items-center rounded-md pl-2 pr-1',
+                            active ? 'bg-white/[0.1]' : 'hover:bg-white/[0.06]',
+                          )}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void openChat(s)}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left"
+                          >
+                            {running ? (
+                              <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[#4ade80]" />
+                            ) : s.isPinned ? (
+                              <Pin size={11} className="shrink-0 text-[var(--vyme-muted)]" />
+                            ) : null}
+                            <span className={cn('min-w-0 flex-1 truncate font-sans-app text-[13px]', active ? 'text-[var(--vyme-text)]' : 'text-[var(--vyme-text-2)] group-hover:text-[var(--vyme-text)]')}>
+                              {s.title || 'New Chat'}
+                            </span>
+                          </button>
+                          <span className="hidden shrink-0 font-mono-app text-[10.5px] text-[var(--vyme-subtle)] group-hover:hidden md:block">{timeAgo(s.updatedAt)}</span>
+                          <div className="flex shrink-0 items-center transition-opacity md:opacity-0 md:group-hover:opacity-100">
+                            <button
+                              type="button"
+                              aria-label={s.isPinned ? 'Unpin chat' : 'Pin chat'}
+                              title={s.isPinned ? 'Unpin' : 'Pin'}
+                              onClick={() => void patchSession(s.id, { isPinned: !s.isPinned })}
+                              className="flex h-6 w-6 items-center justify-center rounded text-[var(--vyme-muted)] transition hover:bg-white/10 hover:text-white"
+                            >
+                              {s.isPinned ? <PinOff size={13} /> : <Pin size={13} />}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Chat options"
+                              title="Options"
+                              onClick={(e) => openMenu(s, e.currentTarget)}
+                              className="flex h-6 w-6 items-center justify-center rounded text-[var(--vyme-muted)] transition hover:bg-white/10 hover:text-white"
+                            >
+                              <MoreHorizontal size={14} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </Collapse>
                 </div>
               );
             })}
@@ -401,9 +515,18 @@ export function SidebarPanel({ compact = false, onNavigate }: { compact?: boolea
         title="Delete chat"
         message={`Delete "${deleteTarget?.title || 'New Chat'}"? All messages in this session will be cleared and cannot be undone.`}
         onCancel={() => setDeleteTarget(null)}
-        onConfirm={() => {
-          if (deleteTarget) void deleteSession(deleteTarget.id);
-          setDeleteTarget(null);
+        pendingLabel="Deleting"
+        onConfirm={async () => {
+          if (!deleteTarget) return;
+          const target = deleteTarget;
+          const toastId = showToast(`Deleting "${target.title || 'New Chat'}"…`, 'loading');
+          const ok = await deleteSession(target.id);
+          if (ok) {
+            updateToast(toastId, { message: 'Chat deleted', kind: 'success' });
+            setDeleteTarget(null);
+          } else {
+            dismissToast(toastId);
+          }
         }}
       />
 

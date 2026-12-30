@@ -18,6 +18,7 @@ import type {
 import { deleteJson, getJson, patchJson, postJson, putJson } from './lib/api';
 import { connectWs, onWsClose, onWsEvent, onWsOpen, sendWs } from './lib/ws';
 import { chatPath, connectorsPath, marketplacePath, navigate, parseRoute, savedViewQuery, settingsPath, skillsPath } from './lib/router';
+import { readCache, removeCache, writeCache } from './lib/cache';
 
 export type MainView = 'chat' | 'editor' | 'terminal' | 'git' | 'projects' | 'skills' | 'marketplace' | 'connectors' | 'connectorChats';
 
@@ -49,10 +50,12 @@ interface ContextUsageInfo {
   estimated: boolean;
 }
 
+export type ToastKind = 'info' | 'loading' | 'success' | 'error';
+
 interface Toast {
   id: string;
   message: string;
-  kind: 'info' | 'error';
+  kind: ToastKind;
 }
 
 export interface ChatState {
@@ -96,7 +99,7 @@ export interface ChatState {
   refreshSessions: () => Promise<void>;
   selectSession: (id: string, opts?: { updateUrl?: boolean }) => Promise<void>;
   newSession: (appMode?: AppMode) => Promise<void>;
-  deleteSession: (id: string) => Promise<void>;
+  deleteSession: (id: string) => Promise<boolean>;
   editMessage: (sessionId: string, messageId: string, content: string) => Promise<void>;
   deleteMessage: (sessionId: string, messageId: string) => Promise<void>;
   patchSession: (id: string, patch: Partial<ChatSession>) => Promise<ChatSession | null>;
@@ -109,7 +112,8 @@ export interface ChatState {
   respondPlan: (requestId: string, approved: boolean) => void;
   saveConfig: (next: VymeConfig) => Promise<void>;
   uploadAttachment: (file: File) => Promise<Attachment>;
-  showToast: (message: string, kind?: 'info' | 'error') => void;
+  showToast: (message: string, kind?: ToastKind) => string;
+  updateToast: (id: string, patch: { message?: string; kind?: ToastKind }) => void;
   dismissToast: (id: string) => void;
   setView: (view: MainView) => void;
   setDrawerOpen: (open: boolean) => void;
@@ -121,6 +125,20 @@ export interface ChatState {
 
 let wsBound = false;
 let toastSeq = 0;
+const toastTimers = new Map<string, number>();
+
+function scheduleToastDismiss(id: string, kind: ToastKind): void {
+  const existing = toastTimers.get(id);
+  if (existing != null) window.clearTimeout(existing);
+  toastTimers.delete(id);
+  if (kind === 'loading') return;
+  const delay = kind === 'error' ? 6000 : kind === 'success' ? 3000 : 4200;
+  const timer = window.setTimeout(() => {
+    toastTimers.delete(id);
+    useStore.getState().dismissToast(id);
+  }, delay);
+  toastTimers.set(id, timer);
+}
 
 function sortSessions(list: ChatSession[]): ChatSession[] {
   return [...list].sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || b.updatedAt - a.updatedAt);
@@ -199,6 +217,7 @@ export const useStore = create<ChatState>((set, get) => {
         break;
       }
       case 'session_deleted': {
+        removeCache(`session:${event.sessionId}`);
         const sessions = state.sessions.filter((s) => s.id !== event.sessionId);
         const patch: Partial<ChatState> = { sessions };
         if (state.activeSessionId === event.sessionId) {
@@ -436,6 +455,19 @@ export const useStore = create<ChatState>((set, get) => {
     async init() {
       if (get().initialized) return;
       set({ initialized: true });
+      // Show the last known data at once so a cold start does not flash empty lists.
+      const cachedHealth = readCache<HealthInfo>('health');
+      const cachedConfig = readCache<VymeConfig>('config');
+      const cachedWorkspaces = readCache<{ workspaces: WorkspaceInfo[] }>('workspaces');
+      const cachedSessions = readCache<ChatSession[]>('sessions');
+      if (cachedHealth || cachedConfig || cachedWorkspaces?.workspaces || cachedSessions) {
+        set({
+          ...(cachedHealth && !get().health ? { health: cachedHealth } : {}),
+          ...(cachedConfig && !get().config ? { config: cachedConfig } : {}),
+          ...(cachedWorkspaces?.workspaces ? { workspaces: cachedWorkspaces.workspaces } : {}),
+          ...(cachedSessions ? { sessions: sortSessions(cachedSessions) } : {}),
+        });
+      }
       bindWs();
       try {
         const [health, config, ws] = await Promise.all([
@@ -444,6 +476,9 @@ export const useStore = create<ChatState>((set, get) => {
           getJson<{ workspaces: WorkspaceInfo[] }>('/api/workspaces'),
         ]);
         set({ health, config, workspaces: ws.workspaces || [] });
+        writeCache('health', health);
+        writeCache('config', config);
+        writeCache('workspaces', ws);
       } catch (e) {
         get().showToast(`Cannot reach the Vyme server: ${(e as Error).message}`, 'error');
       }
@@ -462,6 +497,7 @@ export const useStore = create<ChatState>((set, get) => {
       try {
         const config = await getJson<VymeConfig>('/api/config');
         set({ config });
+        writeCache('config', config);
       } catch {
         /* ignore */
       }
@@ -471,6 +507,7 @@ export const useStore = create<ChatState>((set, get) => {
       try {
         const ws = await getJson<{ workspaces: WorkspaceInfo[] }>('/api/workspaces');
         set({ workspaces: ws.workspaces || [] });
+        writeCache('workspaces', ws);
       } catch {
         /* ignore */
       }
@@ -507,6 +544,7 @@ export const useStore = create<ChatState>((set, get) => {
         const json = await getJson<{ sessions: ChatSession[] } | ChatSession[]>('/api/sessions');
         const all = Array.isArray(json) ? json : (json as unknown as { sessions: ChatSession[] }).sessions || [];
         const sessions = sortSessions(all);
+        writeCache('sessions', sessions);
         const state = get();
         const route = parseRoute();
         const onChatRoute = route.name === 'chat' || route.name === 'root';
@@ -555,6 +593,19 @@ export const useStore = create<ChatState>((set, get) => {
 
     async selectSession(id, opts) {
       const updateUrl = opts?.updateUrl !== false;
+      const cached = readCache<SessionDetail>(`session:${id}`);
+      if (cached?.session && updateUrl) {
+        // Show the cached chat at once; the fresh copy replaces it when it arrives.
+        set({
+          activeSessionId: id,
+          detail: cached,
+          uiAppMode: cached.session.appMode,
+          drawerOpen: false,
+          view: 'chat',
+          settingsOpen: false,
+        });
+        navigate(chatPath(id));
+      }
       try {
         const res = await getJson<{ detail: SessionDetail; running: boolean }>(`/api/sessions/${id}`);
         const state = get();
@@ -569,13 +620,16 @@ export const useStore = create<ChatState>((set, get) => {
           drawerOpen: false,
           ...(updateUrl ? { view: 'chat' as const, settingsOpen: false } : {}),
         });
+        writeCache(`session:${id}`, res.detail);
         if (updateUrl) navigate(chatPath(id));
       } catch (e) {
         if (updateUrl) {
           get().showToast(`Could not open session: ${(e as Error).message}`, 'error');
-          set({ activeSessionId: null, detail: null });
-          navigate(chatPath(), { replace: true });
-          void get().refreshSessions();
+          if (!cached?.session) {
+            set({ activeSessionId: null, detail: null });
+            navigate(chatPath(), { replace: true });
+            void get().refreshSessions();
+          }
         } else {
           const route = parseRoute();
           if (route.name === 'chat' || route.name === 'root') {
@@ -608,8 +662,11 @@ export const useStore = create<ChatState>((set, get) => {
     async deleteSession(id) {
       try {
         await deleteJson(`/api/sessions/${id}`);
+        removeCache(`session:${id}`);
+        return true;
       } catch (e) {
         get().showToast(`Could not delete session: ${(e as Error).message}`, 'error');
+        return false;
       }
     },
 
@@ -743,10 +800,21 @@ export const useStore = create<ChatState>((set, get) => {
     showToast(message, kind = 'info') {
       const id = `t${++toastSeq}`;
       set({ toasts: [...get().toasts, { id, message, kind }] });
-      window.setTimeout(() => get().dismissToast(id), 4200);
+      scheduleToastDismiss(id, kind);
+      return id;
+    },
+
+    updateToast(id, patch) {
+      const toasts = get().toasts.map((t) => (t.id === id ? { ...t, ...patch } : t));
+      const updated = toasts.find((t) => t.id === id);
+      set({ toasts });
+      if (updated) scheduleToastDismiss(id, updated.kind);
     },
 
     dismissToast(id) {
+      const timer = toastTimers.get(id);
+      if (timer != null) window.clearTimeout(timer);
+      toastTimers.delete(id);
       set({ toasts: get().toasts.filter((t) => t.id !== id) });
     },
 

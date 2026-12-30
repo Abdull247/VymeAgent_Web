@@ -33,6 +33,8 @@ export function ChatScreen() {
   const patchSession = useStore((s) => s.patchSession);
   const deleteSession = useStore((s) => s.deleteSession);
   const showToast = useStore((s) => s.showToast);
+  const updateToast = useStore((s) => s.updateToast);
+  const dismissToast = useStore((s) => s.dismissToast);
 
   const [modelOpen, setModelOpen] = useQueryFlag('model');
   const [filesOpen, setFilesOpen] = useQueryFlag('files');
@@ -260,7 +262,7 @@ export function ChatScreen() {
           )}
         </div>
 
-        <div className="pointer-events-auto relative pt-1 pb-[calc(env(safe-area-inset-bottom,0px)+20px)]">
+        <div className="pointer-events-auto relative pt-1 pb-[calc(var(--safe-bottom)+20px)]">
           <Composer
             session={session}
             running={running}
@@ -308,10 +310,17 @@ export function ChatScreen() {
         open={deleteOpen}
         title="Delete chat"
         message={`Delete "${session.title || 'New Chat'}"? All messages in this session will be cleared and cannot be undone.`}
+        pendingLabel="Deleting"
         onCancel={() => setDeleteOpen(false)}
-        onConfirm={() => {
-          setDeleteOpen(false);
-          void deleteSession(session.id);
+        onConfirm={async () => {
+          const toastId = showToast(`Deleting "${session.title || 'New Chat'}"…`, 'loading');
+          const ok = await deleteSession(session.id);
+          if (ok) {
+            updateToast(toastId, { message: 'Chat deleted', kind: 'success' });
+            setDeleteOpen(false);
+          } else {
+            dismissToast(toastId);
+          }
         }}
       />
     </div>

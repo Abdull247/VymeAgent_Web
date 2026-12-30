@@ -22,10 +22,12 @@ const config: CapacitorConfig = {
       splashFullScreen: false,
       splashImmersive: false,
     },
-    StatusBar: {
+    // Capacitor 9 System Bars: the WebView draws under the transparent system
+    // bars, and CSS receives --safe-area-inset-* so the UI can pad itself.
+    SystemBars: {
       style: 'DARK',
-      backgroundColor: '#151515',
-      overlaysWebView: false,
+      insetsHandling: 'css',
+      initialViewportFitValueHint: 'cover',
     },
   },
 };

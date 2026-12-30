@@ -196,6 +196,15 @@ body,
   padding: 0;
 }
 
+/* Safe area insets: Capacitor System Bars injects --safe-area-inset-* on Android,
+   env() covers iOS and browsers with viewport-fit=cover. */
+:root {
+  --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+}
+
 body {
   background: var(--vyme-page);
   color: var(--vyme-text);
@@ -206,6 +215,18 @@ body {
 
 * {
   -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+input,
+textarea,
+select {
+  touch-action: manipulation;
+}
+
+img {
+  -webkit-user-drag: none;
 }
 
 .font-serif-app {
@@ -404,18 +425,60 @@ body {
   opacity: 0.6;
 }
 
-/* Mascot float/breathe */
+/* Mascot float/breathe: same motion as the native app (two separate loops) */
 @keyframes mascot-float {
-  0%,
-  100% {
-    transform: translateY(0) scale(1.012, 0.988);
+  from {
+    transform: translateY(0);
   }
-  50% {
-    transform: translateY(-10px) scale(1, 1);
+  to {
+    transform: translateY(-10px);
   }
 }
 .mascot-float {
-  animation: mascot-float 7.4s ease-in-out infinite;
+  animation: mascot-float 7.4s cubic-bezier(0.4, 0, 0.2, 1) infinite alternate;
+  will-change: transform;
+}
+@keyframes mascot-breathe {
+  from {
+    transform: scale(1, 1);
+  }
+  to {
+    transform: scale(1.012, 0.988);
+  }
+}
+.mascot-breathe {
+  transform-origin: 50% 92%;
+  animation: mascot-breathe 5.8s cubic-bezier(0.4, 0, 0.2, 1) infinite alternate;
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mascot-float,
+  .mascot-breathe {
+    animation: none;
+  }
+}
+
+/* Right-anchored toast slide in */
+@keyframes vyme-toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+.animate-toast-in {
+  animation: vyme-toast-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Native-like tap feedback on rows */
+.tap-row {
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+.tap-row:active {
+  transform: scale(0.985);
 }
 
 /* Model brand logos copied from the mobile app */
@@ -570,10 +633,14 @@ input[type='range'] {
 
 /* Safe area */
 .pb-safe {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--safe-bottom);
 }
 .pt-safe {
-  padding-top: env(safe-area-inset-top, 0px);
+  padding-top: var(--safe-top);
+}
+.px-safe {
+  padding-left: var(--safe-left);
+  padding-right: var(--safe-right);
 }
 
 /* Floating composer fade: messages scroll smoothly under the input bar */

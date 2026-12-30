@@ -1,8 +1,10 @@
 import { useCallback, useEffect } from 'react';
-import { AlertCircle, Info, X } from 'lucide-react';
-import { useStore } from './store';
+import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
+import { useStore, type ToastKind } from './store';
 import { applyTheme, watchSystemTheme } from './lib/themes';
 import { isNativeApp, useServers } from './lib/servers';
+import { syncSystemBars } from './lib/platform';
+import { Spinner } from './components/ui';
 import { ChatScreen } from './screens/ChatScreen';
 import { EditorScreen } from './screens/EditorScreen';
 import { TerminalScreen } from './screens/TerminalScreen';
@@ -18,43 +20,67 @@ import { Sidebar } from './components/Sidebar';
 import { cn } from './lib/utils';
 import { syncConnectorSession } from './lib/aicode';
 
+function ToastIcon({ kind }: { kind: ToastKind }) {
+  switch (kind) {
+    case 'loading':
+      return <Spinner size={15} className="text-[var(--vyme-blue)]" />;
+    case 'success':
+      return <CheckCircle2 size={15} className="text-[var(--vyme-green)]" />;
+    case 'error':
+      return <AlertCircle size={15} className="text-[var(--vyme-red)]" />;
+    default:
+      return <Info size={15} className="text-[var(--vyme-blue)]" />;
+  }
+}
+
+interface ToastItem {
+  id: string;
+  kind: ToastKind;
+  message: string;
+  dismissible: boolean;
+}
+
 function ToastHost() {
   const toasts = useStore((s) => s.toasts);
   const dismissToast = useStore((s) => s.dismissToast);
-  if (toasts.length === 0) return null;
-  return (
-    <div className="pointer-events-none fixed inset-x-0 top-3 z-[120] flex flex-col items-center gap-2 px-4">
-      {toasts.map((t) => (
-        <div
-          key={t.id}
-          className={cn(
-            'pointer-events-auto flex max-w-[92vw] items-center gap-2 rounded-full border px-4 py-2 font-interface text-[13px] shadow-2xl backdrop-blur animate-fade-up',
-            t.kind === 'error'
-              ? 'border-[#f87171]/35 bg-[#2a1616]/95 text-[#fca5a5]'
-              : 'border-[var(--vyme-border)] bg-[var(--vyme-surface)]/95 text-[var(--vyme-text)]',
-          )}
-        >
-          {t.kind === 'error' ? <AlertCircle size={15} className="shrink-0" /> : <Info size={15} className="shrink-0 text-[var(--vyme-blue)]" />}
-          <span className="min-w-0 break-words">{t.message}</span>
-          <button type="button" aria-label="Dismiss" onClick={() => dismissToast(t.id)} className="ml-1 shrink-0 rounded-full p-0.5 text-[var(--vyme-muted)] hover:bg-white/10 hover:text-white">
-            <X size={13} />
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function OfflineBanner() {
   const connected = useStore((s) => s.connected);
   const initialized = useStore((s) => s.initialized);
   const health = useStore((s) => s.health);
-  if (!initialized || connected || !health) return null;
+  const reconnecting = initialized && !connected && Boolean(health);
+  if (toasts.length === 0 && !reconnecting) return null;
+  const items: ToastItem[] = [
+    ...(reconnecting
+      ? [{ id: 'reconnecting', kind: 'loading' as const, message: 'Reconnecting to the Vyme server…', dismissible: false }]
+      : []),
+    ...toasts.map((t) => ({ id: t.id, kind: t.kind, message: t.message, dismissible: t.kind !== 'loading' })),
+  ];
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-0 z-[110] flex justify-center pt-safe">
-      <div className="mt-1 rounded-full border border-[#fbbf24]/30 bg-[#2a2312]/95 px-3.5 py-1.5 font-interface text-[12px] text-[#fcd34d] shadow-lg">
-        Reconnecting to the Vyme server…
-      </div>
+    <div className="pointer-events-none fixed right-3 top-[calc(var(--safe-top)+12px)] z-[200] flex w-[min(320px,calc(100vw-24px))] flex-col items-end gap-2">
+      {items.map((t) => (
+        <div
+          key={t.id}
+          role="status"
+          aria-live={t.kind === 'error' ? 'assertive' : 'polite'}
+          className={cn(
+            'pointer-events-auto flex max-w-full items-start gap-2.5 rounded-[10px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] px-3 py-2.5 font-interface text-[13px] leading-snug text-[var(--vyme-text)] shadow-[0_10px_30px_rgba(0,0,0,0.42)] animate-toast-in',
+          )}
+        >
+          <span className="mt-px flex h-[18px] w-[18px] shrink-0 items-center justify-center">
+            <ToastIcon kind={t.kind} />
+          </span>
+          <span className="min-w-0 flex-1 break-words">{t.message}</span>
+          {t.dismissible && (
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={() => dismissToast(t.id)}
+              className="ml-0.5 shrink-0 rounded-[6px] p-0.5 text-[var(--vyme-muted)] transition hover:bg-white/10 hover:text-[var(--vyme-text)]"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
@@ -165,13 +191,17 @@ export default function App() {
 
   useEffect(() => {
     applyTheme(config?.settings);
+    void syncSystemBars(document.documentElement.dataset.mode === 'light' ? 'light' : 'dark');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [theme, preset]);
 
   useEffect(() => {
     return watchSystemTheme(() => {
       const settings = useStore.getState().config?.settings;
-      if (settings?.theme === 'auto') applyTheme(settings);
+      if (settings?.theme === 'auto') {
+        applyTheme(settings);
+        void syncSystemBars(document.documentElement.dataset.mode === 'light' ? 'light' : 'dark');
+      }
     });
   }, []);
 
@@ -180,7 +210,10 @@ export default function App() {
   }
 
   return (
-    <div className="relative flex h-full w-full overflow-hidden bg-[var(--vyme-bg)] text-[var(--vyme-text)]">
+    <div
+      className="relative flex h-full w-full overflow-hidden bg-[var(--vyme-bg)] text-[var(--vyme-text)]"
+      style={{ paddingTop: 'var(--safe-top)', paddingLeft: 'var(--safe-left)', paddingRight: 'var(--safe-right)' }}
+    >
       <Sidebar />
       <main className="relative min-w-0 flex-1 overflow-hidden">
         {view === 'editor' && <EditorScreen />}
@@ -195,7 +228,6 @@ export default function App() {
       </main>
       <Drawer />
       <ToastHost />
-      <OfflineBanner />
     </div>
   );
 }

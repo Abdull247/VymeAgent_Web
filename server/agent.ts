@@ -341,46 +341,93 @@ function cleanTitle(raw: string): string {
   return title;
 }
 
-/** Generate a title from the first user message in the background. */
+/** Short local title from the user's text, used when the title model cannot answer. */
+function fallbackTitle(raw: string): string {
+  let text = raw
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[#>*_`~|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) return '';
+  const words = text.split(' ');
+  let out = '';
+  for (const word of words) {
+    const candidate = out ? `${out} ${word}` : word;
+    if (candidate.length > 50) break;
+    out = candidate;
+  }
+  if (!out) out = text.slice(0, 50).trim();
+  out = out.replace(/[.,;:\-]+$/, '').trim();
+  // Drop a trailing filler word left by the 50-character cut.
+  out = out.replace(/\s+(?:with|and|the|a|an|to|for|of|in|on|at|from|that|this|is|are|how|why|what)$/i, '').trim();
+  return out;
+}
+
+/** Write a title only while the session still has the default title. */
+function applyTitleIfDefault(sessionId: string, title: string): boolean {
+  const fresh = getSessionDetail(sessionId);
+  if (!fresh) return false;
+  if (fresh.session.title && fresh.session.title !== 'New Chat') return true;
+  const next = cleanTitle(title) || fallbackTitle(title);
+  if (!next) return false;
+  fresh.session.title = next;
+  saveSession(fresh.session);
+  emit({ type: 'session_updated', session: fresh.session });
+  return true;
+}
+
+/** Generate a title from the first user message in the background. Always ends with a title. */
 function generateTitle(sessionId: string, firstUserText: string): void {
   if (titleInFlight.has(sessionId)) return;
   titleInFlight.add(sessionId);
   void (async () => {
+    let title = '';
+    const fallback = fallbackTitle(firstUserText);
     try {
-      const config = loadConfig();
       const detail = getSessionDetail(sessionId);
       if (!detail) return;
       const session = detail.session;
       if (session.title && session.title !== 'New Chat') return;
+      const config = loadConfig();
       const titleRef = resolveRef(config, config.helperModels.title);
       const mainRef = resolveProvider(config, session);
       const ref = titleRef || mainRef;
-      if (!ref) return;
-      const keys = effectiveKeys(ref.provider);
-      const result = await streamLlm({
-        config: ref.provider,
-        apiKey: keys[0],
-        model: ref.model,
-        systemPrompt: getTitlePrompt(),
-        messages: [{ role: 'user', content: firstUserText.slice(0, 2000) }],
-        tools: [],
-        maxOutputTokens: 80,
-        timeoutMs: 30000,
-      });
-      const title = cleanTitle(result.content);
-      if (!title) return;
-      const fresh = getSessionDetail(sessionId);
-      if (fresh && (fresh.session.title === 'New Chat' || !fresh.session.title)) {
-        fresh.session.title = title;
-        saveSession(fresh.session);
-        emit({ type: 'session_updated', session: fresh.session });
+      if (ref) {
+        const keys = effectiveKeys(ref.provider);
+        const result = await streamLlm({
+          config: ref.provider,
+          apiKey: keys[0],
+          model: ref.model,
+          systemPrompt: getTitlePrompt(),
+          messages: [{ role: 'user', content: firstUserText.slice(0, 2000) }],
+          tools: [],
+          maxOutputTokens: 80,
+          timeoutMs: 15000,
+        });
+        title = cleanTitle(result.content);
       }
     } catch {
-      /* title generation is best-effort */
+      /* the title model can fail: fall back to the user's words */
     } finally {
       titleInFlight.delete(sessionId);
     }
+    const finalTitle = title || fallback;
+    if (finalTitle) applyTitleIfDefault(sessionId, finalTitle);
   })();
+}
+
+/** Start title generation for a session that is still called "New Chat". */
+function ensureTitle(sessionId: string, firstUserText?: string): void {
+  const detail = getSessionDetail(sessionId);
+  if (!detail || displayTitle(detail.session) !== 'New Chat') return;
+  let text = firstUserText || '';
+  if (!text) {
+    const firstUser = detail.messages.find((m) => m.role === 'user');
+    if (firstUser && firstUser.role === 'user') text = firstUser.content;
+  }
+  if (text.trim()) generateTitle(sessionId, text);
 }
 
 export async function compactSession(
@@ -1017,6 +1064,8 @@ export async function runTurn(
     emit({ type: 'message_added', sessionId, message: userMessage });
     // Keep the request word for word in working memory, before any compaction can drop it.
     rememberUserRequest(sessionId, userMessage.content);
+    // Name the chat as soon as the first message arrives, not only after the turn ends.
+    ensureTitle(sessionId, userMessage.content);
 
     if (!session.providerId || !session.model) {
       const fresh = getSessionDetail(sessionId)!;
@@ -1319,14 +1368,8 @@ export async function runTurn(
       emit({ type: 'error', sessionId, message: 'The agent stopped after reaching the maximum number of steps.' });
     }
 
-    // Generate title after the first completed assistant answer.
-    const titleDetail = getSessionDetail(sessionId);
-    if (titleDetail && displayTitle(titleDetail.session) === 'New Chat') {
-      const firstUser = titleDetail.messages.find((m) => m.role === 'user');
-      if (firstUser && firstUser.role === 'user') {
-        generateTitle(sessionId, firstUser.content);
-      }
-    }
+    // Retry title generation after the turn if it is still missing (for example after an earlier error).
+    ensureTitle(sessionId);
     void lastStopReason;
 
     if (session.mode === 'PLAN') lastInjectedMode.set(sessionId, 'PLAN');
