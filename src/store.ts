@@ -64,6 +64,8 @@ export interface ChatState {
   workspaces: WorkspaceInfo[];
   connected: boolean;
   initialized: boolean;
+  /** Set when the first load (or a later session load) cannot reach the server. */
+  bootError: string | null;
 
   sessions: ChatSession[];
   activeSessionId: string | null;
@@ -93,6 +95,8 @@ export interface ChatState {
   openFileRequest: { path: string; ts: number } | null;
 
   init: () => Promise<void>;
+  /** Try the first load again after a network problem. */
+  retryConnection: () => Promise<void>;
   resume: () => Promise<void>;
   refreshConfig: () => Promise<void>;
   refreshWorkspaces: () => Promise<void>;
@@ -433,6 +437,7 @@ export const useStore = create<ChatState>((set, get) => {
     workspaces: [],
     connected: false,
     initialized: false,
+    bootError: null,
 
     sessions: [],
     activeSessionId: null,
@@ -485,15 +490,16 @@ export const useStore = create<ChatState>((set, get) => {
       bindWs();
       try {
         const [health, config, ws] = await Promise.all([
-          getJson<HealthInfo>('/api/health'),
-          getJson<VymeConfig>('/api/config'),
-          getJson<{ workspaces: WorkspaceInfo[] }>('/api/workspaces'),
+          getJson<HealthInfo>('/api/health', { timeoutMs: 12000 }),
+          getJson<VymeConfig>('/api/config', { timeoutMs: 12000 }),
+          getJson<{ workspaces: WorkspaceInfo[] }>('/api/workspaces', { timeoutMs: 12000 }),
         ]);
-        set({ health, config, workspaces: ws.workspaces || [] });
+        set({ health, config, workspaces: ws.workspaces || [], bootError: null });
         writeCache('health', health);
         writeCache('config', config);
         writeCache('workspaces', ws);
       } catch (e) {
+        set({ bootError: (e as Error).message });
         get().showToast(`Cannot reach the Vyme server: ${(e as Error).message}`, 'error');
       }
       await get().refreshSessions();
@@ -505,6 +511,27 @@ export const useStore = create<ChatState>((set, get) => {
       } else if (route.name === 'skills' || route.name === 'marketplace' || route.name === 'connectors' || route.name === 'connectorChats') {
         set({ settingsOpen: false, view: route.name, drawerOpen: false });
       }
+    },
+
+    /** Second try after "Cannot reach the Vyme server". Never leaves the UI spinning. */
+    async retryConnection() {
+      set({ bootError: null });
+      reconnectWs(true);
+      try {
+        const [health, config, ws] = await Promise.all([
+          getJson<HealthInfo>('/api/health', { timeoutMs: 12000 }),
+          getJson<VymeConfig>('/api/config', { timeoutMs: 12000 }),
+          getJson<{ workspaces: WorkspaceInfo[] }>('/api/workspaces', { timeoutMs: 12000 }),
+        ]);
+        set({ health, config, workspaces: ws.workspaces || [], bootError: null });
+        writeCache('health', health);
+        writeCache('config', config);
+        writeCache('workspaces', ws);
+      } catch (e) {
+        set({ bootError: (e as Error).message });
+        return;
+      }
+      await get().refreshSessions();
     },
 
     /** Quietly refresh after the app returns from the background. UI state stays as it was. */
@@ -564,7 +591,7 @@ export const useStore = create<ChatState>((set, get) => {
     async refreshSessions(opts) {
       const background = opts?.background === true;
       try {
-        const json = await getJson<{ sessions: ChatSession[] } | ChatSession[]>('/api/sessions');
+        const json = await getJson<{ sessions: ChatSession[] } | ChatSession[]>('/api/sessions', { timeoutMs: 15000 });
         const all = Array.isArray(json) ? json : (json as unknown as { sessions: ChatSession[] }).sessions || [];
         const sessions = sortSessions(all);
         writeCache('sessions', sessions);
@@ -615,11 +642,12 @@ export const useStore = create<ChatState>((set, get) => {
             detail: { session: created, messages: [] },
           });
           if (onChatRoute) navigate(chatPath(created.id), { replace: true });
-        } catch {
-          /* ignore */
+        } catch (e) {
+          set({ bootError: `Could not start a chat: ${(e as Error).message}` });
         }
       } catch (e) {
         console.error('refreshSessions failed', e);
+        if (!get().detail) set({ bootError: (e as Error).message });
       }
     },
 

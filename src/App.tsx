@@ -48,7 +48,9 @@ function ToastHost() {
   const connected = useStore((s) => s.connected);
   const initialized = useStore((s) => s.initialized);
   const health = useStore((s) => s.health);
-  const reconnecting = initialized && !connected && Boolean(health);
+  const bootError = useStore((s) => s.bootError);
+  // The offline card in the chat screen explains the problem; no second spinner then.
+  const reconnecting = initialized && !connected && Boolean(health) && !bootError;
   if (toasts.length === 0 && !reconnecting) return null;
   const items: ToastItem[] = [
     ...(reconnecting

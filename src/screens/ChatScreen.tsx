@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, MoreVertical, Pencil, Pin, PinOff, Plus, SquarePen, Trash2 } from 'lucide-react';
+import { CircleAlert, Download, MoreVertical, Pencil, Pin, PinOff, Plus, RefreshCw, Server, SquarePen, Trash2 } from 'lucide-react';
 import { useStore } from '../store';
 import { Mascot } from '../components/Mascot';
 import { MessageList } from '../components/MessageList';
@@ -35,6 +35,10 @@ export function ChatScreen() {
   const showToast = useStore((s) => s.showToast);
   const updateToast = useStore((s) => s.updateToast);
   const dismissToast = useStore((s) => s.dismissToast);
+  const bootError = useStore((s) => s.bootError);
+  const retryConnection = useStore((s) => s.retryConnection);
+
+  const [retrying, setRetrying] = useState(false);
 
   const [modelOpen, setModelOpen] = useQueryFlag('model');
   const [filesOpen, setFilesOpen] = useQueryFlag('files');
@@ -118,8 +122,40 @@ export function ChatScreen() {
 
   if (!session) {
     return (
-      <div className="flex h-full items-center justify-center bg-[var(--vyme-bg)] text-[var(--vyme-muted)]">
-        <Spinner size={44} className="text-[var(--vyme-muted)]" />
+      <div className="flex h-full flex-col items-center justify-center gap-3 bg-[var(--vyme-bg)] px-6 text-center text-[var(--vyme-muted)]">
+        {bootError ? (
+          <>
+            <CircleAlert size={30} className="text-[#f87171]" />
+            <div className="font-interface text-[16px] font-medium text-[var(--vyme-text)]">
+              Cannot reach the Vyme server
+            </div>
+            <p className="max-w-[330px] font-sans-app text-[13px] leading-relaxed">{bootError}</p>
+            <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                disabled={retrying}
+                onClick={() => {
+                  setRetrying(true);
+                  void retryConnection().finally(() => setRetrying(false));
+                }}
+                className="inline-flex h-10 items-center gap-1.5 rounded-full bg-[var(--vyme-text)] px-4 font-interface text-[13.5px] font-medium text-[var(--vyme-bg)] transition disabled:opacity-50"
+              >
+                {retrying ? <Spinner size={14} /> : <RefreshCw size={14} />}
+                Try again
+              </button>
+              <button
+                type="button"
+                onClick={() => openSettings('servers')}
+                className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[var(--vyme-border)] bg-white/[0.04] px-4 font-interface text-[13.5px] text-[var(--vyme-text)] transition hover:bg-white/[0.08]"
+              >
+                <Server size={14} />
+                Change server
+              </button>
+            </div>
+          </>
+        ) : (
+          <Spinner size={44} />
+        )}
       </div>
     );
   }
