@@ -96,6 +96,26 @@ npx cap sync android
 cd android && ./gradlew assembleDebug
 ```
 
+## Desktop app
+
+The desktop app uses the same web UI, wrapped in a small Rust shell (Tauri). It uses the webview that the operating system already has, so it needs little memory. Like the Android app, it connects to a Vyme server that you add on first launch.
+
+GitHub Actions builds one installer for each operating system:
+
+- **Desktop Windows installer** (`desktop-windows.yml`): NSIS setup `.exe`.
+- **Desktop Linux packages** (`desktop-linux.yml`): `.deb` and `.AppImage`.
+- **Desktop macOS app** (`desktop-macos.yml`): universal `.app` and `.dmg` for Intel and Apple silicon.
+
+Each workflow runs on a push to `main`, on a pull request and on manual dispatch, and uploads the installer as a workflow artifact. A `v*` tag also attaches the installer to the GitHub Release. The macOS app is not signed, so the first launch needs right-click → **Open**.
+
+Local build:
+
+```bash
+npm install
+npm run desktop:build      # or: npx tauri build
+npm run desktop:dev        # Tauri window with the Vite dev server
+```
+
 ## Where data lives
 
 | Path | Contents |

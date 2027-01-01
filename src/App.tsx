@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { useStore, type ToastKind } from './store';
 import { applyTheme, watchSystemTheme } from './lib/themes';
-import { isNativeApp, useServers } from './lib/servers';
+import { isAndroidApp, isNativeApp, useServers } from './lib/servers';
 import { syncSystemBars } from './lib/platform';
 import { handleBackPress } from './lib/back';
 import { goBackOr, navDepthValue, navigate } from './lib/router';
@@ -147,7 +147,7 @@ export default function App() {
   // Android: connector sign-in returns with the vyme:// deep link, and the
   // hardware back button follows the app's own navigation before closing.
   useEffect(() => {
-    if (!native) return;
+    if (!isAndroidApp()) return;
     let cancelled = false;
     const cleanups: (() => void)[] = [];
     void (async () => {
@@ -224,7 +224,7 @@ export default function App() {
       cancelled = true;
       for (const cleanup of cleanups) cleanup();
     };
-  }, [native, notifyOAuth]);
+  }, [notifyOAuth]);
 
   useEffect(() => {
     applyTheme(config?.settings);

@@ -22,6 +22,10 @@
     "build": "npm run typecheck && node scripts/build.mjs",
     "build:web": "vite build --outDir dist/web",
     "start": "node bin/vyme.mjs serve",
+    "tauri": "tauri",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build",
+    "desktop:icon": "tauri icon public/favicon.png",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.json --noEmit",
     "prepack": "npm run build"
   },
@@ -33,6 +37,7 @@
     "@capacitor/splash-screen": "^9.0.3",
     "@capacitor/status-bar": "^9.0.4",
     "@monaco-editor/react": "^4.7.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
     "clsx": "^2.1.1",
@@ -53,6 +58,7 @@
   "devDependencies": {
     "@capacitor/cli": "^9.2.1",
     "@tailwindcss/vite": "^4.1.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.5",
     "@types/react": "^19.0.3",

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Download, Eye, FileText, Paperclip, Play } from 'lucide-react';
 import type { Attachment } from '@shared/types';
 import { useStore } from '../store';
-import { isNativeApp } from '../lib/servers';
+import { isAndroidApp } from '../lib/servers';
 import { cn, formatBytes } from '../lib/utils';
 import { Sheet } from './ui';
 import {
@@ -40,7 +40,8 @@ export function AttachmentList({
   const [actionTarget, setActionTarget] = useState<Attachment | null>(null);
   const attachToComposer = useStore((s) => s.attachToComposer);
   const showToast = useStore((s) => s.showToast);
-  const native = isNativeApp();
+  // Long press is a touch gesture for the Android app. Desktop keeps the mouse menu.
+  const native = isAndroidApp();
 
   const suppressClick = useRef(false);
   const pressTimer = useRef<number | null>(null);

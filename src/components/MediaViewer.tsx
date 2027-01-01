@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Download, X } from 'lucide-react';
 import type { Attachment } from '@shared/types';
 import { pushBackHandler } from '../lib/back';
-import { isNativeApp } from '../lib/servers';
+import { apiBase, isNativeApp } from '../lib/servers';
 import { openExternalUrl } from '../lib/platform';
 import { cn } from '../lib/utils';
 
@@ -50,10 +50,12 @@ export function downloadUrl(src: string): string {
   return `${src}${src.includes('?') ? '&' : '?'}download=1`;
 }
 
-/** Full URL the Android shell can open; relative paths need an origin there. */
+/** Full URL the app shell can open; relative paths go to the active server. */
 function absoluteHref(href: string): string {
   if (href.startsWith('data:') || /^[a-z]+:/i.test(href)) return href;
-  return `${window.location.origin}${href.startsWith('/') ? '' : '/'}${href}`;
+  const path = `${href.startsWith('/') ? '' : '/'}${href}`;
+  const base = apiBase();
+  return base ? `${base}${path}` : `${window.location.origin}${path}`;
 }
 
 /** Save a file. On Android the system browser does the download; the web uses a normal link. */

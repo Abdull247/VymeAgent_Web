@@ -48,12 +48,27 @@ const ACTIVE_KEY = 'vyme:activeServer';
 const LOCAL_ID = 'local';
 const CHANGE_EVENT = 'vyme:servers-change';
 
-export function isNativeApp(): boolean {
+/** True inside the packaged desktop app (Tauri webview). */
+export function isDesktopApp(): boolean {
+  try {
+    return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+  } catch {
+    return false;
+  }
+}
+
+/** True inside the Android app (Capacitor). */
+export function isAndroidApp(): boolean {
   try {
     return Capacitor.isNativePlatform();
   } catch {
     return false;
   }
+}
+
+/** True in a packaged app (Android or desktop), false in a normal browser. */
+export function isNativeApp(): boolean {
+  return isDesktopApp() || isAndroidApp();
 }
 
 // ---------------- URLs ----------------
