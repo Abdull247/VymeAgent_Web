@@ -1,22 +1,22 @@
-name: Android APK
+name: Android release APK
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
-    paths-ignore:
-      - '**.md'
-  pull_request:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version name for the release APK, for example 1.2.0.'
+        required: false
+        default: '1.0.0'
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    name: Build APK
+    name: Build release APK
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -88,24 +88,10 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Build debug APK
-        working-directory: android
-        run: |
-          chmod +x ./gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
-
-      - name: Upload debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: vyme-agent-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-
       - name: Build release APK
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         working-directory: android
         env:
-          VYME_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '1.0.0' }}
+          VYME_VERSION_NAME: ${{ github.ref_type == 'tag' && github.ref_name || inputs.version }}
           VYME_VERSION_CODE: ${{ github.run_number }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -119,10 +105,10 @@ jobs:
           else
             echo "::notice::No ANDROID_KEYSTORE_BASE64 secret. The release APK will be unsigned."
           fi
+          chmod +x ./gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Upload release APK
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: vyme-agent-release-apk

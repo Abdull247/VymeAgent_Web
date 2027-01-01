@@ -44,6 +44,8 @@ android {
     }
     buildTypes {
         debug {
+            // The debug build installs next to the release build.
+            applicationIdSuffix ".debug"
             signingConfig signingConfigs.debug
         }
         release {

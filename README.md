@@ -74,8 +74,9 @@ Environment variables: `VYME_PORT`, `VYME_HOST`, `VYME_OPEN=0`, `VYME_WORKSPACE`
 
 The Android APK uses the same web UI and the same Vyme server. Build it with GitHub Actions:
 
-- Push to `main` or run **Android APK** from the Actions tab: the workflow uploads `vyme-agent-debug-apk`.
-- Push a tag like `v1.0.0` (or run the workflow by hand): the workflow also builds the release APK and attaches it to a GitHub Release.
+- Push to `main` or pull request, or run **Android debug APK** from the Actions tab: the workflow uploads `vyme-agent-debug-apk`.
+- Push a tag like `v1.0.0`, or run **Android release APK** with a version input: the workflow uploads `vyme-agent-release-apk` and attaches the APK to a GitHub Release.
+- The debug build has the package name `ai.vyme.web.debug`, so it installs next to the release build (`ai.vyme.web`).
 - Release signing is optional. Add these repository secrets to sign the release APK: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
 
 To start the server for the phone:
