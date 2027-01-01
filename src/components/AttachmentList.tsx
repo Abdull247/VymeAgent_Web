@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Download, FileText, Eye, Paperclip, Play } from 'lucide-react';
+import { Download, Eye, FileText, Paperclip, Play } from 'lucide-react';
 import type { Attachment } from '@shared/types';
 import { useStore } from '../store';
 import { isNativeApp } from '../lib/servers';
@@ -14,9 +14,10 @@ import {
 } from './MediaViewer';
 
 /**
- * Attachments shown under a message: a rectangular media preview that opens the
- * full screen viewer, plus a file row with name, size and container path.
- * On the Android app a long press opens a small action sheet.
+ * Attachments shown in a message: square tiles (image preview, or file extension
+ * and name) that open the full screen viewer. Tool rows show wide media tiles
+ * plus a file row with size and path. On the Android app a long press opens a
+ * small action sheet.
  */
 export function AttachmentList({
   attachments,
@@ -108,6 +109,53 @@ export function AttachmentList({
 
   return (
     <div className={cn('space-y-2', className)}>
+      {!mediaTiles && (
+        <div className="flex flex-wrap justify-end gap-2">
+          {attachments.map((attachment) => {
+            const mediaIndex = mediaIndexOf(attachment);
+            const item = mediaIndex >= 0 ? media[mediaIndex] : null;
+            return (
+              <button
+                key={attachment.id}
+                type="button"
+                {...longPressProps(attachment)}
+                onClick={() =>
+                  guardClick(() => {
+                    if (mediaIndex >= 0) setViewerIndex(mediaIndex);
+                    else setActionTarget(attachment);
+                  })
+                }
+                className="relative h-[116px] w-[116px] shrink-0 overflow-hidden rounded-[18px] border border-white/10 bg-white/[0.035] text-left transition active:scale-[0.98]"
+              >
+                {item ? (
+                  item.kind === 'image' ? (
+                    <img src={item.src} alt={item.name} className="h-full w-full object-cover" draggable={false} />
+                  ) : (
+                    <>
+                      <video src={item.src} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+                      <span className="absolute inset-0 flex items-center justify-center">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-full bg-black/55 text-white">
+                          <Play size={17} fill="currentColor" />
+                        </span>
+                      </span>
+                    </>
+                  )
+                ) : (
+                  <>
+                    <span className="absolute top-2 left-2 rounded-full border border-white/15 px-2 py-[3px] font-interface text-[11px] tracking-wide text-[var(--vyme-text-2)]">
+                      {extLabel(attachment.name)}
+                    </span>
+                    <span className="absolute inset-x-2 bottom-2 truncate font-interface text-[12.5px] text-[var(--vyme-text)]">
+                      {attachment.name}
+                    </span>
+                  </>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {mediaTiles && media.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {media.map((item) => {
@@ -148,7 +196,7 @@ export function AttachmentList({
         </div>
       )}
 
-      {rows.length > 0 && (
+      {mediaTiles && rows.length > 0 && (
         <div className="space-y-1.5">
           {rows.map((attachment) => {
             const mediaIndex = mediaIndexOf(attachment);
@@ -239,6 +287,12 @@ export function AttachmentList({
       </Sheet>
     </div>
   );
+}
+
+function extLabel(name: string) {
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 ? name.slice(dot + 1) : '';
+  return ext && ext.length <= 5 ? ext.toUpperCase() : 'FILE';
 }
 
 function ActionRow({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick: () => void }) {

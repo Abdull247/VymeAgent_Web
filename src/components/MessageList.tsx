@@ -265,6 +265,11 @@ function UserBubble({ message }: { message: UserMessage }) {
 
   return (
     <div className="flex flex-col items-end gap-1 px-4 pt-3">
+      {message.images && message.images.length > 0 && (
+        <div className="max-w-[88%] pb-2" onClick={(e) => e.stopPropagation()}>
+          <AttachmentList attachments={message.images} compact />
+        </div>
+      )}
       <div
         role="button"
         tabIndex={0}
@@ -295,11 +300,6 @@ function UserBubble({ message }: { message: UserMessage }) {
             />
           )}
         </div>
-        {message.images && message.images.length > 0 && (
-          <div className="mt-2" onClick={(e) => e.stopPropagation()}>
-            <AttachmentList attachments={message.images} compact />
-          </div>
-        )}
         {overflowing && (
           <button
             type="button"
