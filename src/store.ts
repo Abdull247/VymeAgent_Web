@@ -93,6 +93,8 @@ export interface ChatState {
   uiAppMode: AppMode;
   sidebarOpen: boolean;
   openFileRequest: { path: string; ts: number } | null;
+  /** A received attachment that the user chose to attach to the composer input. */
+  composerAttachment: Attachment | null;
 
   init: () => Promise<void>;
   /** Try the first load again after a network problem. */
@@ -128,6 +130,7 @@ export interface ChatState {
   closeSettings: () => void;
   openFileInEditor: (path: string) => void;
   clearOpenFileRequest: () => void;
+  attachToComposer: (attachment: Attachment | null) => void;
 }
 
 let wsBound = false;
@@ -463,6 +466,7 @@ export const useStore = create<ChatState>((set, get) => {
     uiAppMode: 'CODE',
     sidebarOpen: false,
     openFileRequest: null,
+    composerAttachment: null,
 
     async init() {
       if (get().initialized) return;
@@ -950,6 +954,10 @@ export const useStore = create<ChatState>((set, get) => {
 
     clearOpenFileRequest() {
       set({ openFileRequest: null });
+    },
+
+    attachToComposer(attachment) {
+      set({ composerAttachment: attachment });
     },
   };
 });

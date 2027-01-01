@@ -663,6 +663,11 @@ app.get('/api/attachments/raw', (req, res) => {
     const abs = p.startsWith('/') ? p : resolveToolPath(p);
     if (!abs.startsWith(VYME_DIR + path.sep) && !isInsideWorkspace(abs)) return res.status(403).end();
     if (!fs.existsSync(abs)) return res.status(404).end();
+    // ?download=1 makes the browser save the file instead of showing it.
+    if (req.query.download) {
+      res.download(abs, path.basename(abs));
+      return;
+    }
     res.sendFile(abs);
   } catch {
     res.status(400).end();

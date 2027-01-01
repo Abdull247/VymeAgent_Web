@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowUp,
   Check,
   ChevronDown,
   Cpu,
+  FileText,
   Image as ImageIcon,
   Map as MapIcon,
   MessageSquare,
@@ -16,9 +18,22 @@ import {
 } from 'lucide-react';
 import type { AgentMode, Attachment, ChatSession, ReasoningEffort } from '@shared/types';
 import { useStore, activeProviderFor } from '../store';
-import { cn } from '../lib/utils';
+import { cn, formatBytes, uid } from '../lib/utils';
 import { Sheet, Spinner } from './ui';
 import { ModelLogo } from './ModelLogo';
+import { attachmentSrc, isImageAttachment, isVideoAttachment } from './MediaViewer';
+
+/** One selected file in the composer strip, shown before and during the upload. */
+interface PendingUpload {
+  id: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  kind: 'image' | 'video' | 'file';
+  previewUrl?: string;
+  status: 'uploading' | 'done' | 'error';
+  attachment?: Attachment;
+}
 
 interface SlashCommand {
   name: string;
@@ -60,10 +75,11 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
   const setSessionMode = useStore((s) => s.setSessionMode);
   const patchSession = useStore((s) => s.patchSession);
   const showToast = useStore((s) => s.showToast);
+  const composerAttachment = useStore((s) => s.composerAttachment);
+  const attachToComposer = useStore((s) => s.attachToComposer);
 
   const [text, setText] = useState('');
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [uploading, setUploading] = useState(0);
+  const [pending, setPending] = useState<PendingUpload[]>([]);
   const [showPlus, setShowPlus] = useState(false);
   const [reasoningOpen, setReasoningOpen] = useState(false);
   const [queued, setQueued] = useState<{ text: string; attachments: Attachment[] } | null>(null);
@@ -71,6 +87,14 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const plusWrapRef = useRef<HTMLDivElement>(null);
+  const pendingRef = useRef<PendingUpload[]>(pending);
+  pendingRef.current = pending;
+
+  const attachments = useMemo(
+    () => pending.flatMap((p) => (p.status === 'done' && p.attachment ? [p.attachment] : [])),
+    [pending],
+  );
+  const uploading = pending.filter((p) => p.status === 'uploading').length;
 
   const enterToSend = config?.settings.enterToSend ?? true;
   const showContextRing = config?.settings.showContextRing !== false;
@@ -107,6 +131,35 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
     }
   }, [running, queued, sendMessage]);
 
+  // A file the user chose to attach from a message. It is already uploaded, so it goes in as done.
+  useEffect(() => {
+    if (!composerAttachment) return;
+    const mime = composerAttachment.mimeType || 'application/octet-stream';
+    const item: PendingUpload = {
+      id: `att-${composerAttachment.id}`,
+      name: composerAttachment.name,
+      size: composerAttachment.sizeBytes || 0,
+      mimeType: mime,
+      kind: isVideoAttachment(composerAttachment) ? 'video' : isImageAttachment(composerAttachment) ? 'image' : 'file',
+      previewUrl: isImageAttachment(composerAttachment) || isVideoAttachment(composerAttachment) ? attachmentSrc(composerAttachment) ?? undefined : undefined,
+      status: 'done',
+      attachment: composerAttachment,
+    };
+    setPending((prev) => (prev.some((p) => p.id === item.id) ? prev : [...prev, item]));
+    attachToComposer(null);
+    textareaRef.current?.focus();
+  }, [composerAttachment, attachToComposer]);
+
+  // Drop the preview blobs when the composer unmounts.
+  useEffect(
+    () => () => {
+      pendingRef.current.forEach((p) => {
+        if (p.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(p.previewUrl);
+      });
+    },
+    [],
+  );
+
   // Close the plus menu on outside click.
   useEffect(() => {
     if (!showPlus) return;
@@ -126,6 +179,23 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
     el.style.height = `${next}px`;
   }, [text]);
 
+  const clearPending = () => {
+    setPending((prev) => {
+      prev.forEach((p) => {
+        if (p.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(p.previewUrl);
+      });
+      return [];
+    });
+  };
+
+  const removePending = (id: string) => {
+    setPending((prev) => {
+      const target = prev.find((p) => p.id === id);
+      if (target?.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((p) => p.id !== id);
+    });
+  };
+
   const submit = () => {
     const trimmed = text.trim();
     if (!trimmed && attachments.length === 0) return;
@@ -140,12 +210,12 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
       }
       setQueued({ text: trimmed, attachments });
       setText('');
-      setAttachments([]);
+      clearPending();
       return;
     }
     sendMessage(trimmed, attachments);
     setText('');
-    setAttachments([]);
+    clearPending();
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -163,20 +233,34 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
     }
   };
 
-  const handleFiles = async (files: FileList | null) => {
+  // Show every chosen file at once with a preview, then swap in the uploaded attachment.
+  const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
     const list = Array.from(files).slice(0, 8);
-    setUploading((n) => n + list.length);
-    for (const file of list) {
-      try {
-        const att = await uploadAttachment(file);
-        setAttachments((prev) => [...prev, att]);
-      } catch (e) {
-        showToast(`Upload failed: ${(e as Error).message}`, 'error');
-      } finally {
-        setUploading((n) => Math.max(0, n - 1));
-      }
-    }
+    const items: PendingUpload[] = list.map((file) => {
+      const mime = file.type || 'application/octet-stream';
+      const kind = mime.startsWith('image/') ? 'image' : mime.startsWith('video/') ? 'video' : 'file';
+      return {
+        id: uid(),
+        name: file.name || 'file',
+        size: file.size,
+        mimeType: mime,
+        kind,
+        previewUrl: kind === 'file' ? undefined : URL.createObjectURL(file),
+        status: 'uploading',
+      };
+    });
+    setPending((prev) => [...prev, ...items]);
+    items.forEach((item, i) => {
+      void uploadAttachment(list[i])
+        .then((att) => {
+          setPending((prev) => prev.map((p) => (p.id === item.id ? { ...p, status: 'done', attachment: att } : p)));
+        })
+        .catch((e: Error) => {
+          setPending((prev) => prev.map((p) => (p.id === item.id ? { ...p, status: 'error' } : p)));
+          showToast(`Upload failed: ${e.message}`, 'error');
+        });
+    });
   };
 
   const hasContent = text.trim().length > 0 || attachments.length > 0 || queued != null;
@@ -301,31 +385,69 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
         className="composer-shell relative rounded-[15px] border bg-[var(--vyme-input-bg)] px-3 pt-2.5 pb-2"
         style={{ borderColor: 'var(--vyme-input-border)' }}
       >
-        {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-2 pb-2">
-            {attachments.map((a) => (
-              <div key={a.id} className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.05] py-1 pr-1.5 pl-2 text-[12px]">
-                {a.isImage && a.dataUrl ? (
-                  <img src={a.dataUrl} alt={a.name} className="h-7 w-7 rounded object-cover" />
-                ) : (
-                  <Paperclip size={13} className="text-[var(--vyme-muted)]" />
-                )}
-                <span className="max-w-[140px] truncate text-[var(--vyme-text-2)]">{a.name}</span>
-                <button
-                  type="button"
-                  aria-label="Remove attachment"
-                  onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
-                  className="rounded-full p-1 text-[var(--vyme-muted)] hover:bg-white/10 hover:text-[var(--vyme-text)]"
+        {pending.length > 0 && (
+          <div className="pb-1">
+            <div className="flex items-center justify-between pb-1.5 font-interface text-[11px] text-[var(--vyme-muted)]">
+              <span>
+                {pending.length} file{pending.length === 1 ? '' : 's'}
+              </span>
+              {uploading > 0 && (
+                <span className="flex items-center gap-1.5">
+                  <Spinner size={11} />
+                  Uploading {uploading}…
+                </span>
+              )}
+            </div>
+            <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1.5">
+              {pending.map((item) => (
+                <div
+                  key={item.id}
+                  className={cn(
+                    'relative h-[76px] w-[76px] shrink-0 overflow-hidden rounded-[12px] border bg-white/[0.04] transition-opacity',
+                    item.status === 'error' ? 'border-[#7f1d1d]' : 'border-[var(--vyme-input-border)]',
+                  )}
                 >
-                  <X size={12} />
-                </button>
-              </div>
-            ))}
-            {uploading > 0 && (
-              <div className="flex items-center gap-1.5 rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[12px] text-[var(--vyme-muted)]">
-                <Spinner size={12} /> Uploading…
-              </div>
-            )}
+                  {item.kind !== 'file' && item.previewUrl ? (
+                    item.kind === 'video' ? (
+                      <>
+                        <video src={item.previewUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+                        <span className="absolute inset-0 flex items-center justify-center">
+                          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-black/55 text-white">
+                            <Play size={12} fill="currentColor" />
+                          </span>
+                        </span>
+                      </>
+                    ) : (
+                      <img src={item.previewUrl} alt={item.name} className="h-full w-full object-cover" draggable={false} />
+                    )
+                  ) : (
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1 px-1.5">
+                      <FileText size={18} className="text-[var(--vyme-muted)]" />
+                      <span className="w-full truncate text-center font-interface text-[9.5px] text-[var(--vyme-text-2)]">{item.name}</span>
+                      <span className="font-mono-app text-[9px] text-[var(--vyme-subtle)]">{formatBytes(item.size)}</span>
+                    </div>
+                  )}
+                  {item.status === 'uploading' && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-white">
+                      <Spinner size={16} />
+                    </span>
+                  )}
+                  {item.status === 'error' && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/65 text-[#fca5a5]">
+                      <AlertCircle size={16} />
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${item.name}`}
+                    onClick={() => removePending(item.id)}
+                    className="absolute top-0.5 right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/65 text-white"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -407,16 +529,19 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
               ) : (
                 <button
                   type="button"
-                  aria-label="Send"
+                  aria-label={uploading > 0 ? 'Uploading, please wait' : 'Send'}
+                  aria-busy={uploading > 0}
                   disabled={!canSend || uploading > 0}
                   onClick={submit}
                   className={cn(
-                    'flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-opacity duration-75',
+                    'flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-opacity duration-150',
                     !canSend || uploading > 0
                       ? 'cursor-not-allowed bg-white/10 text-[var(--vyme-muted)]'
                       : running
                         ? 'bg-[#f59e0b] text-white hover:opacity-85'
                         : 'bg-[var(--vyme-send)] text-[var(--vyme-send-fg)] hover:opacity-85',
+                    // Fade the button while a file is still uploading.
+                    uploading > 0 && 'opacity-40',
                   )}
                 >
                   <ArrowUp size={16} strokeWidth={2.2} />

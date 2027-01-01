@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import type {
   AssistantMessage,
-  Attachment,
   ChatSession,
   CompactionMessage,
   StoredMessage,
@@ -28,6 +27,7 @@ import type {
   UserMessage,
 } from '@shared/types';
 import { Markdown } from './Markdown';
+import { AttachmentList } from './AttachmentList';
 import { ToolRow, toolRunningLabel } from './ToolRow';
 import { cn, clockTime, formatDuration, formatTaskDuration, formatTokenCount } from '../lib/utils';
 import { Collapse, ConfirmDialog, Sheet } from './ui';
@@ -296,10 +296,8 @@ function UserBubble({ message }: { message: UserMessage }) {
           )}
         </div>
         {message.images && message.images.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
-            {message.images.map((img) => (
-              <ImageThumb key={img.id} attachment={img} />
-            ))}
+          <div className="mt-2" onClick={(e) => e.stopPropagation()}>
+            <AttachmentList attachments={message.images} compact />
           </div>
         )}
         {overflowing && (
@@ -371,23 +369,6 @@ function UserBubble({ message }: { message: UserMessage }) {
         </div>
       </div>
     </div>
-  );
-}
-
-function ImageThumb({ attachment }: { attachment: Attachment }) {
-  const [open, setOpen] = useState(false);
-  if (!attachment.dataUrl) return null;
-  return (
-    <>
-      <button type="button" onClick={() => setOpen(true)} className="overflow-hidden rounded-xl border border-white/10">
-        <img src={attachment.dataUrl} alt={attachment.name} className="h-24 w-24 object-cover" />
-      </button>
-      {open && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/85 p-6" onClick={() => setOpen(false)}>
-          <img src={attachment.dataUrl} alt={attachment.name} className="max-h-full max-w-full rounded-xl object-contain" />
-        </div>
-      )}
-    </>
   );
 }
 

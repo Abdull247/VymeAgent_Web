@@ -27,9 +27,10 @@ import {
   Wrench,
   Youtube,
 } from 'lucide-react';
-import type { Attachment, DiffHunk, ToolMessage } from '@shared/types';
+import type { DiffHunk, ToolMessage } from '@shared/types';
 import { cn, baseName, dirName } from '../lib/utils';
 import { Collapse } from './ui';
+import { AttachmentList } from './AttachmentList';
 
 export interface ParsedTransport {
   status?: string;
@@ -305,46 +306,6 @@ function argHint(args: Record<string, unknown>): string | null {
   return String(typeof first === 'string' ? first : JSON.stringify(first)).slice(0, 120);
 }
 
-function AttachmentChips({ attachments }: { attachments: Attachment[] }) {
-  const [openUrl, setOpenUrl] = useState<string | null>(null);
-  const images = attachments.filter((a) => a.isImage && a.dataUrl);
-  const files = attachments.filter((a) => !(a.isImage && a.dataUrl));
-  return (
-    <>
-      {images.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-2 px-4">
-          {images.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              onClick={() => setOpenUrl(a.dataUrl || null)}
-              className="overflow-hidden rounded-xl border border-[var(--vyme-border)] bg-white/[0.04]"
-            >
-              <img src={a.dataUrl} alt={a.name} className="h-36 w-36 object-cover" />
-              <span className="block max-w-[144px] truncate px-2 py-1 text-left font-interface text-[11px] text-[var(--vyme-muted)]">{a.name}</span>
-            </button>
-          ))}
-        </div>
-      )}
-      {files.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-2 px-4">
-          {files.map((a) => (
-            <div key={a.id} className="flex items-center gap-2 rounded-xl border border-[var(--vyme-border)] bg-white/[0.04] px-2.5 py-1.5 text-[12px]">
-              <Paperclip size={14} className="text-[var(--vyme-muted)]" />
-              <span className="max-w-[200px] truncate text-[var(--vyme-text-2)]">{a.name}</span>
-            </div>
-          ))}
-        </div>
-      )}
-      {openUrl && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/85 p-6" onClick={() => setOpenUrl(null)}>
-          <img src={openUrl} alt="Attachment" className="max-h-full max-w-full rounded-xl object-contain" />
-        </div>
-      )}
-    </>
-  );
-}
-
 export function ToolRow({ message }: { message: ToolMessage }) {
   const running = message.status === 'running';
   const [override, setOverride] = useState<boolean | null>(null);
@@ -455,7 +416,11 @@ export function ToolRow({ message }: { message: ToolMessage }) {
         </div>
       </Collapse>
 
-      {!running && message.attachments && message.attachments.length > 0 && <AttachmentChips attachments={message.attachments} />}
+      {!running && message.attachments && message.attachments.length > 0 && (
+        <div className="mt-2 px-4">
+          <AttachmentList attachments={message.attachments} mediaTiles />
+        </div>
+      )}
     </div>
   );
 }

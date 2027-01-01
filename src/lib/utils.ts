@@ -75,3 +75,17 @@ export function truncateMiddle(s: string, max = 28): string {
 export function isImageMime(mime: string): boolean {
   return mime.startsWith('image/');
 }
+
+/** Human readable file size, for example "12 KB" or "3.4 MB". */
+export function formatBytes(bytes: number | null | undefined): string {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = n / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value < 10 ? value.toFixed(1) : String(Math.round(value))} ${units[unit]}`;
+}

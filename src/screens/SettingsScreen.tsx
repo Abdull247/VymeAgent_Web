@@ -110,8 +110,22 @@ export function SettingsScreen(_props: SettingsScreenProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  // Keep the scroll position of each Settings page, so Back does not jump to the top.
+  // Save right before a page switch: after the switch the list is clamped back to 0.
+  const scrollPositions = useRef<Record<string, number>>({});
+  const saveScroll = () => {
+    const el = scrollRef.current;
+    if (el) scrollPositions.current[section] = el.scrollTop;
+  };
+
   useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    const el = scrollRef.current;
+    if (!el) return;
+    const saved = scrollPositions.current[section] ?? 0;
+    const frame = requestAnimationFrame(() => {
+      el.scrollTop = saved;
+    });
+    return () => cancelAnimationFrame(frame);
   }, [section]);
 
   if (!open && !rendered) return null;
@@ -129,6 +143,7 @@ export function SettingsScreen(_props: SettingsScreenProps) {
   const isMenu = section === 'menu';
   // Native-like back: return to the last screen (sub-page -> Settings list -> previous screen).
   const back = () => {
+    saveScroll();
     if (!isMenu) {
       goBackOr(() => openSettings('menu'));
       return;
@@ -210,7 +225,10 @@ export function SettingsScreen(_props: SettingsScreenProps) {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => openSettings(item.id)}
+                    onClick={() => {
+                      saveScroll();
+                      openSettings(item.id);
+                    }}
                     className="settings-item flex h-[56px] w-full items-center gap-4 rounded-[16px] bg-[var(--vyme-surface)] px-4 text-left hover:bg-[var(--vyme-surface-2)]"
                   >
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center text-[var(--vyme-text)]">{item.icon}</span>
@@ -248,7 +266,14 @@ export function SettingsScreen(_props: SettingsScreenProps) {
 
         {section === 'mcp' && <McpSection />}
 
-        {section === 'skills' && <SkillsScreen onBack={() => goBackOr(() => openSettings('menu'))} />}
+        {section === 'skills' && (
+          <SkillsScreen
+            onBack={() => {
+              saveScroll();
+              goBackOr(() => openSettings('menu'));
+            }}
+          />
+        )}
 
         {section === 'subagents' && <SubAgentsSection />}
 
