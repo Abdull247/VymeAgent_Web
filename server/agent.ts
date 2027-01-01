@@ -780,12 +780,32 @@ async function executeToolBatch(
 
   const aborted = signal.aborted;
 
+  // A tool message is written to the session the moment the call starts, then updated
+  // when it finishes. Long calls (a slow terminal command) therefore stay in the chat
+  // even if the client reloads the session while they run.
+  const persistedToolIds = new Set<string>();
+  const persistRunningTool = (msg: ToolMessage) => {
+    if (persistedToolIds.has(msg.id)) return;
+    persistedToolIds.add(msg.id);
+    appendMessage(session.id, msg);
+  };
+  const persistFinishedTool = (msg: ToolMessage) => {
+    if (persistedToolIds.has(msg.id)) {
+      updateMessage(session.id, msg.id, msg);
+      return;
+    }
+    persistedToolIds.add(msg.id);
+    appendMessage(session.id, msg);
+  };
+
   // Emit policy-rejected / not-executed results first (in original call order later).
   for (const call of toolCalls) {
     const rej = rejectedResults.get(call.id);
     if (rej) {
       const running: ToolMessage = { ...rej, status: 'running', result: '', liveOutput: undefined, startedAt: Date.now() };
+      persistRunningTool(running);
       emit({ type: 'tool_start', sessionId: session.id, message: running });
+      persistFinishedTool(rej);
       emit({ type: 'tool_result', sessionId: session.id, message: rej });
     }
   }
@@ -846,8 +866,8 @@ async function executeToolBatch(
     },
   });
 
-  const tasks = approvedCalls.map(async (call) => {
-    const tool = TOOLS_BY_NAME.get(call.name)!;
+  // Create and persist every running message up front, in call order, then run them.
+  const approvedRunning = approvedCalls.map((call) => {
     const args = call.arguments || {};
     const startedAt = Date.now();
     const runningMsg: ToolMessage = {
@@ -866,7 +886,16 @@ async function executeToolBatch(
       turnId,
     };
     runningMessages.set(call.id, runningMsg);
+    persistRunningTool(runningMsg);
     emit({ type: 'tool_start', sessionId: session.id, message: runningMsg });
+    return runningMsg;
+  });
+
+  const tasks = approvedCalls.map(async (call, index) => {
+    const tool = TOOLS_BY_NAME.get(call.name)!;
+    const args = call.arguments || {};
+    const runningMsg = approvedRunning[index];
+    const startedAt = runningMsg.startedAt ?? Date.now();
     let out: ToolResultOut;
     try {
       if (signal.aborted) {
@@ -888,6 +917,7 @@ async function executeToolBatch(
     };
     if (finalMsg.attachments && finalMsg.attachments.length === 0) delete finalMsg.attachments;
     executedResults.set(call.id, finalMsg);
+    persistFinishedTool(finalMsg);
     emit({ type: 'tool_result', sessionId: session.id, message: finalMsg });
     // Capture the outcome right away, so the facts stay after context compaction.
     recordToolOutcome(session.id, finalMsg);
@@ -914,14 +944,15 @@ async function executeToolBatch(
         turnId,
       };
       rejectedResults.set(call.id, msg);
+      persistFinishedTool(msg);
       emit({ type: 'tool_result', sessionId: session.id, message: msg });
     }
   }
 
-  // Persist in original call order.
+  // Safety pass: make sure every call ends up persisted in original call order.
   for (const call of toolCalls) {
     const msg = rejectedResults.get(call.id) || executedResults.get(call.id);
-    if (msg) appendMessage(session.id, msg);
+    if (msg) persistFinishedTool(msg);
   }
 
   // Rejected/denied calls are returned to the model as tool errors so it can respond or adjust,

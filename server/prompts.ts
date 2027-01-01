@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { AgentMode, AppMode } from '../shared/types.js';
 import { ASSETS_DIR, CUSTOM_PROMPTS_DIR, MEMORY_DIR, VYME_DIR, getWorkspace } from './config.js';
@@ -125,6 +126,7 @@ export interface PromptContext {
 export function buildSystemPrompt(ctx: PromptContext): string {
   const envText = 'local machine shell (bash), accessed through the Vyme Agent web server';
   const workspaceText = `~/workspace (local path: ${getWorkspace()})`;
+  const shellHome = os.homedir();
   const dateText = new Date().toISOString().slice(0, 10);
   const memories = readMemory();
   const rules = readProjectRules();
@@ -134,6 +136,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     const contextPrompt = stripLeadingComment(resolvePrompt('agent/subagent-context.md'))
       .replace(/\{\{VYME_SUBAGENT_NAME\}\}/g, ctx.subagentName || 'subagent')
       .replace(/\{\{VYME_WORKSPACE\}\}/g, workspaceText)
+      .replace(/\{\{VYME_SHELL_HOME\}\}/g, shellHome)
       .replace(/\{\{VYME_ENVIRONMENT\}\}/g, envText)
       .replace(/\{\{VYME_DATE\}\}/g, dateText);
     const skills = `## Available skills\nSkills can expand what you can do. When the task relates to any skill below, call \`loadSkill\` and follow its body.\n${formatSkillsList()}`;
@@ -168,6 +171,7 @@ export function buildSystemPrompt(ctx: PromptContext): string {
     .replace(/\{\{VYME_MEMORY_PROJECT\}\}/g, memories.project || '(empty)')
     .replace(/\{\{VYME_PROJECT_RULES\}\}/g, rules || '(no AGENTS.md or CLAUDE.md in this workspace)')
     .replace(/\{\{VYME_WORKSPACE\}\}/g, workspaceText)
+    .replace(/\{\{VYME_SHELL_HOME\}\}/g, shellHome)
     .replace(/\{\{VYME_ENVIRONMENT\}\}/g, envText)
     .replace(/\{\{VYME_DATE\}\}/g, dateText);
 

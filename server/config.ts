@@ -417,10 +417,13 @@ export function appPathLabel(absPath: string): string {
   return target;
 }
 
-/** Resolve a model-supplied path to an absolute path inside the workspace. */
+/** Resolve a model-supplied path to an absolute path. */
 export function resolveToolPath(input: string): string {
   let p = String(input || '').trim();
   if (!p) p = '.';
+  // Absolute paths are used as given, so the agent can work on any part of the machine
+  // when the server runs from a root folder. Never glue them under the workspace.
+  if (path.isAbsolute(p)) return path.resolve(p);
   if (p === '~') p = '';
   if (p === '~/workspace' || p.startsWith('~/workspace/')) {
     p = p.slice('~/workspace'.length);

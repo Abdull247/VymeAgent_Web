@@ -20,6 +20,9 @@
 - Interaction and flow: when you need a user decision, use `askUserQuestion` (only when the answer changes the next action); enter or leave PLAN mode with `planMode` (`action="enter"` to enter, `action="exit"` to leave and submit the plan for approval); task lists use `todo`; long-term memory uses `memory`.
 
 ## Path conventions
-- The project root is always `~/workspace`. `Bash` cwd is `~/workspace`. Use `~/workspace/...` or relative paths for project files.
-- File tools cannot access paths outside the workspace.
+- The project root is always `~/workspace`. Use `~/workspace/...` or relative paths for project files.
+- Every `Bash` call starts in the workspace root. Shell state does not persist between calls: `cd`, exported variables and `~` do not carry over. Pass `cwd` to `Bash` when a command must run in another directory, and write full paths each time.
+- The shell home directory `~` is not always the workspace root. Do not use `~/...` in shell commands to reach project files: use the absolute workspace path from the runtime context, or `~/workspace/...` in tool paths.
+- File tools and shell commands share the same working directory and the same view of the machine. All file tools accept absolute paths, so you can work on any part of the machine when the server runs from a root folder. Absolute paths are used exactly as given.
+- Before you say where a file is, check it with one tool call (`list` or `Bash` with `pwd`). Do not guess between `~/workspace/...` and an absolute path.
 - The AI config directory is `~/.vyme`. Full tool output logs live in `~/.vyme/tool-output/...`.

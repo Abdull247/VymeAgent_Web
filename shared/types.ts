@@ -168,6 +168,8 @@ export interface UserMessage {
   images?: Attachment[];
   createdAt: number;
   mode?: AgentMode;
+  /** Shown in the chat before the server confirms the send. Not stored on disk. */
+  pending?: boolean;
 }
 
 export interface AssistantMessage {

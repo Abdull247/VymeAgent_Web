@@ -158,25 +158,18 @@ export function Sheet({
   wide?: boolean;
 }) {
   const [mounted, setMounted] = useState(open);
-  const [shown, setShown] = useState(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  // The CSS keyframes in index.css run the open and close motion, so the panel
+  // keeps its slot in the DOM until the close animation ends.
   useEffect(() => {
     if (open) {
       setMounted(true);
-      let inner = 0;
-      const outer = window.requestAnimationFrame(() => {
-        inner = window.requestAnimationFrame(() => setShown(true));
-      });
-      return () => {
-        window.cancelAnimationFrame(outer);
-        window.cancelAnimationFrame(inner);
-      };
+      return;
     }
-    setShown(false);
     if (!mounted) return;
-    const timer = window.setTimeout(() => setMounted(false), 280);
+    const timer = window.setTimeout(() => setMounted(false), 320);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -196,12 +189,13 @@ export function Sheet({
   }, [open]);
 
   if (!mounted) return null;
-  const active = open && shown;
+  const state = open ? 'open' : 'closed';
 
   return createPortal(
     <div className={cn('fixed inset-0 z-[70] flex items-end justify-center sm:items-center', !open && 'pointer-events-none')}>
       <div
-        className={cn('absolute inset-0 bg-black/60 transition-opacity duration-200 ease-out', active ? 'opacity-100' : 'opacity-0')}
+        className="sheet-scrim absolute inset-0 bg-black/60"
+        data-state={state}
         onClick={() => {
           if (open) onCloseRef.current();
         }}
@@ -209,13 +203,11 @@ export function Sheet({
       <div
         role="dialog"
         aria-modal="true"
+        data-state={state}
         className={cn(
-          'relative z-10 flex max-h-[88vh] w-full flex-col overflow-hidden border border-[var(--vyme-border)] bg-[var(--vyme-surface)] shadow-2xl will-change-transform',
-          'rounded-t-[24px] transition-[transform,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] sm:rounded-[20px]',
+          'sheet-panel relative z-10 flex max-h-[88vh] w-full flex-col overflow-hidden border border-[var(--vyme-border)] bg-[var(--vyme-surface)] shadow-2xl',
+          'rounded-t-[24px] sm:rounded-[20px]',
           wide ? 'sm:max-w-2xl' : 'sm:max-w-lg',
-          active
-            ? 'translate-y-0 scale-100 opacity-100'
-            : 'translate-y-full opacity-100 sm:translate-y-3 sm:scale-[0.97] sm:opacity-0',
         )}
       >
         {title && (

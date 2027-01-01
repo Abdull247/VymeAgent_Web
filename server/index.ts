@@ -661,7 +661,9 @@ app.get('/api/attachments/raw', (req, res) => {
   try {
     const p = String(req.query.path || '');
     const abs = p.startsWith('/') ? p : resolveToolPath(p);
-    if (!abs.startsWith(VYME_DIR + path.sep) && !isInsideWorkspace(abs)) return res.status(403).end();
+    // Absolute paths may point anywhere the agent can read (it can work outside the
+    // workspace root), so only relative paths are checked against the workspace.
+    if (!p.startsWith('/') && !abs.startsWith(VYME_DIR + path.sep) && !isInsideWorkspace(abs)) return res.status(403).end();
     if (!fs.existsSync(abs)) return res.status(404).end();
     // ?download=1 makes the browser save the file instead of showing it.
     if (req.query.download) {

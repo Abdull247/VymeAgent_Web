@@ -77,6 +77,11 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
   const showToast = useStore((s) => s.showToast);
   const composerAttachment = useStore((s) => s.composerAttachment);
   const attachToComposer = useStore((s) => s.attachToComposer);
+  const composerDraft = useStore((s) => s.composerDraft);
+  const setComposerDraft = useStore((s) => s.setComposerDraft);
+  // True from the click on Send until the server confirms the new message.
+  const sending = useStore((s) => Boolean(s.sending[session.id]));
+  const sendAck = useStore((s) => s.sendAck[session.id] ?? 0);
 
   const [text, setText] = useState('');
   const [pending, setPending] = useState<PendingUpload[]>([]);
@@ -89,6 +94,8 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
   const plusWrapRef = useRef<HTMLDivElement>(null);
   const pendingRef = useRef<PendingUpload[]>(pending);
   pendingRef.current = pending;
+  // What the composer held when Send was clicked, so it clears only after the server reply.
+  const pendingSend = useRef<{ text: string; ids: string[]; ack: number } | null>(null);
 
   const attachments = useMemo(
     () => pending.flatMap((p) => (p.status === 'done' && p.attachment ? [p.attachment] : [])),
@@ -122,6 +129,25 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
       : SLASH_COMMANDS.filter((c) => `/${c.name}`.startsWith(text))
     : [];
 
+  // Clear the input only when the server has stored the message. Until then the text
+  // and the files stay in the box, so a slow server never loses what was typed.
+  useEffect(() => {
+    const sent = pendingSend.current;
+    if (!sent) return;
+    if (sending && sendAck === sent.ack) return;
+    pendingSend.current = null;
+    if (sendAck === sent.ack) return; // the send failed: keep the text for another try
+    const ids = new Set(sent.ids);
+    setText((cur) => (cur === sent.text ? '' : cur));
+    setPending((prev) => {
+      prev.forEach((p) => {
+        if (ids.has(p.id) && p.previewUrl?.startsWith('blob:')) URL.revokeObjectURL(p.previewUrl);
+      });
+      return prev.filter((p) => !ids.has(p.id));
+    });
+    textareaRef.current?.focus();
+  }, [sending, sendAck]);
+
   // Send a queued message when the agent finishes.
   useEffect(() => {
     if (queued && !running) {
@@ -149,6 +175,25 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
     attachToComposer(null);
     textareaRef.current?.focus();
   }, [composerAttachment, attachToComposer]);
+
+  // Rewind fills the box with the message it removed.
+  useEffect(() => {
+    if (!composerDraft) return;
+    setText(composerDraft.text);
+    setPending(
+      composerDraft.attachments.map((att) => ({
+        id: `att-${att.id}`,
+        name: att.name,
+        size: att.sizeBytes || 0,
+        mimeType: att.mimeType || 'application/octet-stream',
+        kind: isVideoAttachment(att) ? 'video' : isImageAttachment(att) ? 'image' : 'file',
+        status: 'done',
+        attachment: att,
+      })),
+    );
+    setComposerDraft(null);
+    textareaRef.current?.focus();
+  }, [composerDraft, setComposerDraft]);
 
   // Drop the preview blobs when the composer unmounts.
   useEffect(
@@ -203,6 +248,7 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
       showToast('Wait for uploads to finish first.');
       return;
     }
+    if (sending) return;
     if (running) {
       if (queued) {
         showToast('A queued message is already waiting.');
@@ -213,9 +259,9 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
       clearPending();
       return;
     }
-    sendMessage(trimmed, attachments);
-    setText('');
-    clearPending();
+    // Keep the box as it is, and clear it when the message reaches the server.
+    pendingSend.current = { text: trimmed, ids: pending.map((p) => p.id), ack: sendAck };
+    if (!sendMessage(trimmed, attachments)) pendingSend.current = null;
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -263,7 +309,6 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
     });
   };
 
-  const hasContent = text.trim().length > 0 || attachments.length > 0 || queued != null;
   const canSend = text.trim().length > 0 || attachments.length > 0;
   const showStop = running && !canSend;
   const modelLabel = modelInfo?.model
@@ -514,8 +559,8 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             <span className="relative flex h-7 w-7 shrink-0 items-center justify-center">
-              {showContextRing && contextBudget > 0 && usedTokens > 0 && (
-                <ContextRing used={usedTokens} budget={contextBudget} threshold={compactThreshold} />
+              {showContextRing && (sending || (contextBudget > 0 && usedTokens > 0)) && (
+                <ContextRing used={usedTokens} budget={contextBudget} threshold={compactThreshold} pending={sending} />
               )}
               {showStop ? (
                 <button
@@ -529,13 +574,13 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
               ) : (
                 <button
                   type="button"
-                  aria-label={uploading > 0 ? 'Uploading, please wait' : 'Send'}
-                  aria-busy={uploading > 0}
-                  disabled={!canSend || uploading > 0}
+                  aria-label={uploading > 0 ? 'Uploading, please wait' : sending ? 'Sending' : 'Send'}
+                  aria-busy={uploading > 0 || sending}
+                  disabled={!canSend || uploading > 0 || sending}
                   onClick={submit}
                   className={cn(
                     'flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-opacity duration-150',
-                    !canSend || uploading > 0
+                    !canSend || uploading > 0 || sending
                       ? 'cursor-not-allowed bg-white/10 text-[var(--vyme-muted)]'
                       : running
                         ? 'bg-[#f59e0b] text-white hover:opacity-85'
@@ -544,7 +589,7 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
                     uploading > 0 && 'opacity-40',
                   )}
                 >
-                  <ArrowUp size={16} strokeWidth={2.2} />
+                  {sending ? <Spinner size={14} /> : <ArrowUp size={16} strokeWidth={2.2} />}
                 </button>
               )}
             </span>
@@ -616,7 +661,37 @@ export function Composer({ session, running, onOpenModel, onOpenFiles }: Compose
  * Ring around the send button that fills as the context window fills. It turns amber just
  * before the auto-compaction point and red at it, which is where the session gets compacted.
  */
-function ContextRing({ used, budget, threshold }: { used: number; budget: number; threshold: number }) {
+function ContextRing({
+  used,
+  budget,
+  threshold,
+  pending = false,
+}: {
+  used: number;
+  budget: number;
+  threshold: number;
+  /** The ring spins while a message is on its way to the server. */
+  pending?: boolean;
+}) {
+  if (pending) {
+    return (
+      <svg width={36} height={36} viewBox="0 0 36 36" aria-hidden className="pointer-events-none absolute -inset-1 h-9 w-9 animate-[spin_900ms_linear_infinite]">
+        <title>Sending…</title>
+        <circle cx={18} cy={18} r={15.5} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth={2.2} />
+        <circle
+          cx={18}
+          cy={18}
+          r={15.5}
+          fill="none"
+          stroke="var(--vyme-send)"
+          strokeWidth={2.2}
+          strokeLinecap="round"
+          strokeDasharray={2 * Math.PI * 15.5}
+          strokeDashoffset={(2 * Math.PI * 15.5) / 4}
+        />
+      </svg>
+    );
+  }
   const pct = Math.max(0, Math.min(100, (used / Math.max(1, budget)) * 100));
   const radius = 15.5;
   const circumference = 2 * Math.PI * radius;

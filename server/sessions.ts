@@ -8,6 +8,7 @@ import type {
   SessionDetail,
   StoredMessage,
   TokenUsage,
+  ToolMessage,
 } from '../shared/types.js';
 import { SESSIONS_DIR, VYME_DIR, getWorkspaceName } from './config.js';
 import { deleteSessionMemory } from './session-memory.js';
@@ -129,6 +130,22 @@ export function getSessionDetail(id: string): SessionDetail | null {
     if (!parsed.session) return null;
     parsed.session.todos = parsed.session.todos || [];
     parsed.messages = parsed.messages || [];
+    // A tool that was still running when the server stopped can never finish.
+    // Mark it as interrupted, so the chat does not show a spinner forever.
+    for (const msg of parsed.messages) {
+      const tool = msg as Partial<ToolMessage>;
+      if (tool.role !== 'tool' || tool.status !== 'running') continue;
+      tool.status = 'done';
+      if (!tool.result) {
+        tool.isError = true;
+        tool.result = JSON.stringify({
+          status: 'error',
+          message: 'Interrupted before it finished (the server restarted while this tool was running).',
+          code: 'INTERRUPTED',
+        });
+      }
+      tool.liveOutput = undefined;
+    }
     cache.set(id, parsed);
     return parsed;
   } catch {

@@ -12,6 +12,7 @@ import type {
   SessionDetail,
   StoredMessage,
   StreamState,
+  UserMessage,
   VymeConfig,
   WorkspaceInfo,
 } from '@shared/types';
@@ -71,6 +72,10 @@ export interface ChatState {
   activeSessionId: string | null;
   detail: SessionDetail | null;
   running: Record<string, boolean>;
+  /** True from the click on Send until the server confirms the message. */
+  sending: Record<string, boolean>;
+  /** Counts the sends the server has stored, per session. */
+  sendAck: Record<string, number>;
   streaming: Record<string, StreamState>;
   permissions: PermissionRequest[];
   questions: QuestionRequest[];
@@ -95,6 +100,8 @@ export interface ChatState {
   openFileRequest: { path: string; ts: number } | null;
   /** A received attachment that the user chose to attach to the composer input. */
   composerAttachment: Attachment | null;
+  /** Text and files that Rewind puts back into the composer. */
+  composerDraft: { text: string; attachments: Attachment[]; ts: number } | null;
 
   init: () => Promise<void>;
   /** Try the first load again after a network problem. */
@@ -114,7 +121,7 @@ export interface ChatState {
   patchSession: (id: string, patch: Partial<ChatSession>) => Promise<ChatSession | null>;
   setSessionMode: (mode: AgentMode) => Promise<void>;
   setUiAppMode: (mode: AppMode) => Promise<void>;
-  sendMessage: (text: string, attachments?: Attachment[]) => void;
+  sendMessage: (text: string, attachments?: Attachment[]) => boolean;
   abort: () => void;
   respondPermission: (requestId: string, choice: 'once' | 'always' | 'reject') => void;
   respondQuestion: (requestId: string, answers: Record<string, string>) => void;
@@ -131,11 +138,14 @@ export interface ChatState {
   openFileInEditor: (path: string) => void;
   clearOpenFileRequest: () => void;
   attachToComposer: (attachment: Attachment | null) => void;
+  setComposerDraft: (draft: { text: string; attachments: Attachment[] } | null) => void;
 }
 
 let wsBound = false;
 let toastSeq = 0;
 const toastTimers = new Map<string, number>();
+/** Safety timers for sends that wait for the server confirmation. */
+const sendTimers = new Map<string, number>();
 
 function scheduleToastDismiss(id: string, kind: ToastKind): void {
   const existing = toastTimers.get(id);
@@ -152,6 +162,61 @@ function scheduleToastDismiss(id: string, kind: ToastKind): void {
 
 function sortSessions(list: ChatSession[]): ChatSession[] {
   return [...list].sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || b.updatedAt - a.updatedAt);
+}
+
+function clearSendTimer(sessionId: string): void {
+  const timer = sendTimers.get(sessionId);
+  if (timer != null) window.clearTimeout(timer);
+  sendTimers.delete(sessionId);
+}
+
+/** Remove the local placeholder of a message the server has now stored. */
+function dropPendingMessages(messages: StoredMessage[]): StoredMessage[] {
+  return messages.some((m) => m.role === 'user' && m.pending)
+    ? messages.filter((m) => !(m.role === 'user' && m.pending))
+    : messages;
+}
+
+/** Stop waiting for a send that the server refused, and drop its placeholder. */
+function abandonSend(sessionId: string): void {
+  clearSendTimer(sessionId);
+  const state = useStore.getState();
+  if (!state.sending[sessionId]) return;
+  const sending = { ...state.sending };
+  delete sending[sessionId];
+  const detail =
+    state.detail && state.detail.session.id === sessionId
+      ? { ...state.detail, messages: dropPendingMessages(state.detail.messages) }
+      : state.detail;
+  useStore.setState({ sending, detail });
+}
+
+/** Remove a placeholder that the server never accepted. */
+function failPendingMessage(messageId: string): void {
+  const detail = useStore.getState().detail;
+  if (!detail) return;
+  useStore.setState({ detail: { ...detail, messages: detail.messages.filter((m) => m.id !== messageId) } });
+}
+
+/** Keep chat names set locally when the server list still has "New Chat". */
+function mergeLocalTitles(incoming: ChatSession[], previous: ChatSession[]): ChatSession[] {
+  const local = new Map(previous.map((s) => [s.id, s.title]));
+  return incoming.map((s) => {
+    const title = local.get(s.id);
+    if ((!s.title || s.title === 'New Chat') && title && title !== 'New Chat') {
+      return { ...s, title };
+    }
+    return s;
+  });
+}
+
+/** Keep a local chat name when the server copy still has no title. */
+function withLocalTitle(detail: SessionDetail, localTitle: string | undefined): SessionDetail {
+  const title = detail.session.title;
+  if ((!title || title === 'New Chat') && localTitle && localTitle !== 'New Chat') {
+    return { ...detail, session: { ...detail.session, title: localTitle } };
+  }
+  return detail;
 }
 
 function upsertMessage(messages: StoredMessage[], incoming: StoredMessage): StoredMessage[] {
@@ -202,6 +267,8 @@ export const useStore = create<ChatState>((set, get) => {
           activeSessionId: null,
           detail: null,
           running: {},
+          sending: {},
+          sendAck: {},
           streaming: {},
           permissions: [],
           questions: [],
@@ -214,14 +281,25 @@ export const useStore = create<ChatState>((set, get) => {
         break;
       }
       case 'session_updated': {
+        // The first user message names the chat at once; a stale "New Chat" event
+        // must not put the old name back in the list or the header.
+        const localTitle =
+          state.detail && state.detail.session.id === event.session.id
+            ? state.detail.session.title
+            : state.sessions.find((s) => s.id === event.session.id)?.title;
+        const unnamed = !event.session.title || event.session.title === 'New Chat';
+        const incoming =
+          unnamed && localTitle && localTitle !== 'New Chat'
+            ? { ...event.session, title: localTitle }
+            : event.session;
         const sessions = sortSessions(
-          state.sessions.some((s) => s.id === event.session.id)
-            ? state.sessions.map((s) => (s.id === event.session.id ? event.session : s))
-            : [event.session, ...state.sessions],
+          state.sessions.some((s) => s.id === incoming.id)
+            ? state.sessions.map((s) => (s.id === incoming.id ? incoming : s))
+            : [incoming, ...state.sessions],
         );
         const detail =
-          state.detail && state.detail.session.id === event.session.id
-            ? { ...state.detail, session: event.session }
+          state.detail && state.detail.session.id === incoming.id
+            ? { ...state.detail, session: incoming }
             : state.detail;
         set({ sessions, detail });
         break;
@@ -241,6 +319,19 @@ export const useStore = create<ChatState>((set, get) => {
         break;
       }
       case 'message_added': {
+        // The server confirmed the send: drop the placeholder and stop the ring.
+        if (event.message.role === 'user') {
+          clearSendTimer(event.sessionId);
+          const sending = { ...state.sending };
+          delete sending[event.sessionId];
+          const streaming = { ...state.streaming };
+          const detail =
+            state.detail && state.detail.session.id === event.sessionId
+              ? { ...state.detail, messages: upsertMessage(dropPendingMessages(state.detail.messages), event.message) }
+              : state.detail;
+          set({ sending, streaming, detail, sendAck: { ...state.sendAck, [event.sessionId]: (state.sendAck[event.sessionId] ?? 0) + 1 } });
+          break;
+        }
         if (state.detail && state.detail.session.id === event.sessionId) {
           const messages = upsertMessage(state.detail.messages, event.message);
           const streaming = { ...state.streaming };
@@ -318,6 +409,13 @@ export const useStore = create<ChatState>((set, get) => {
         break;
       }
       case 'agent_start': {
+        // The run started, so the send is through. If the echoed user message is slow,
+        // unlock the box quietly after a few seconds instead of waiting the full timeout.
+        clearSendTimer(event.sessionId);
+        sendTimers.set(
+          event.sessionId,
+          window.setTimeout(() => abandonSend(event.sessionId), 6000),
+        );
         const errors = { ...state.errors };
         delete errors[event.sessionId];
         set({
@@ -372,6 +470,8 @@ export const useStore = create<ChatState>((set, get) => {
       }
       case 'error': {
         if (event.sessionId) {
+          // A send that fails gives the box back to the user instead of blocking it.
+          abandonSend(event.sessionId);
           set({ errors: { ...state.errors, [event.sessionId]: event.message } });
         } else {
           get().showToast(event.message, 'error');
@@ -446,6 +546,8 @@ export const useStore = create<ChatState>((set, get) => {
     activeSessionId: null,
     detail: null,
     running: {},
+    sending: {},
+    sendAck: {},
     streaming: {},
     permissions: [],
     questions: [],
@@ -467,6 +569,7 @@ export const useStore = create<ChatState>((set, get) => {
     sidebarOpen: false,
     openFileRequest: null,
     composerAttachment: null,
+    composerDraft: null,
 
     async init() {
       if (get().initialized) return;
@@ -597,7 +700,7 @@ export const useStore = create<ChatState>((set, get) => {
       try {
         const json = await getJson<{ sessions: ChatSession[] } | ChatSession[]>('/api/sessions', { timeoutMs: 15000 });
         const all = Array.isArray(json) ? json : (json as unknown as { sessions: ChatSession[] }).sessions || [];
-        const sessions = sortSessions(all);
+        const sessions = sortSessions(mergeLocalTitles(all, get().sessions));
         writeCache('sessions', sessions);
         const state = get();
         if (background) {
@@ -677,21 +780,28 @@ export const useStore = create<ChatState>((set, get) => {
         const running = { ...state.running };
         if (res.running) running[id] = true;
         else delete running[id];
+        // Keep the name the chat got when its first message went out, until the
+        // server stores its own title. A refresh must not show "New Chat" again.
+        const localTitle =
+          state.detail && state.detail.session.id === id
+            ? state.detail.session.title
+            : state.sessions.find((s) => s.id === id)?.title;
+        const fresh = withLocalTitle(res.detail, localTitle);
         if (background) {
           // Quiet refresh: skip if the user moved to another chat or screen while loading.
           if (get().activeSessionId !== id) return;
-          set({ detail: res.detail, running, uiAppMode: res.detail.session.appMode });
-          writeCache(`session:${id}`, res.detail);
+          set({ detail: fresh, running, uiAppMode: fresh.session.appMode });
+          writeCache(`session:${id}`, fresh);
           return;
         }
         set({
           activeSessionId: id,
-          detail: res.detail,
+          detail: fresh,
           running,
-          uiAppMode: res.detail.session.appMode,
+          uiAppMode: fresh.session.appMode,
           ...(updateUrl ? { drawerOpen: false, view: 'chat' as const, settingsOpen: false } : {}),
         });
-        writeCache(`session:${id}`, res.detail);
+        writeCache(`session:${id}`, fresh);
         if (updateUrl) navigate(chatPath(id));
       } catch (e) {
         if (background) return;
@@ -805,14 +915,52 @@ export const useStore = create<ChatState>((set, get) => {
     sendMessage(text, attachments = []) {
       const state = get();
       const id = state.activeSessionId;
-      if (!id) return;
-      if (state.running[id]) {
-        // queue-like behavior: server rejects; just ignore here
-        return;
+      if (!id) return false;
+      if (state.running[id] || state.sending[id]) return false;
+      const now = Date.now();
+      // Show the user message at once, so the chat updates before the server replies.
+      const pending: UserMessage = {
+        id: `pending-${now}-${Math.random().toString(36).slice(2, 8)}`,
+        role: 'user',
+        content: text,
+        images: attachments.length ? attachments : undefined,
+        createdAt: now,
+        mode: state.detail?.session.mode,
+        pending: true,
+      };
+      const errors = Object.fromEntries(Object.entries(state.errors).filter(([k]) => k !== id));
+      const sending = { ...state.sending, [id]: true };
+      let detail = state.detail;
+      let sessions = state.sessions;
+      if (detail && detail.session.id === id) {
+        // Name the chat and move it to the top of the list right away.
+        const firstLine = text.trim().split('\n')[0].trim();
+        const session = { ...detail.session, updatedAt: now };
+        if (firstLine && (session.title === 'New Chat' || !session.title)) {
+          session.title = firstLine.length > 60 ? `${firstLine.slice(0, 60)}…` : firstLine;
+        }
+        detail = { ...detail, session, messages: [...detail.messages, pending] };
+        sessions = sortSessions(sessions.map((s) => (s.id === id ? session : s)));
       }
-      set({ errors: Object.fromEntries(Object.entries(state.errors).filter(([k]) => k !== id)) });
+      set({ errors, sending, detail, sessions });
       const event: ClientEvent = { type: 'chat_send', sessionId: id, text, attachments };
       sendWs(event);
+      // If the server never confirms, remove the placeholder so it cannot stay forever.
+      const existing = sendTimers.get(id);
+      if (existing != null) window.clearTimeout(existing);
+      sendTimers.set(
+        id,
+        window.setTimeout(() => {
+          sendTimers.delete(id);
+          const cur = get();
+          if (!cur.sending[id]) return;
+          const { [id]: _drop, ...rest } = cur.sending;
+          set({ sending: rest });
+          failPendingMessage(pending.id);
+          get().showToast('The message was not sent. Check the server connection.', 'error');
+        }, 20000),
+      );
+      return true;
     },
 
     abort() {
@@ -958,6 +1106,10 @@ export const useStore = create<ChatState>((set, get) => {
 
     attachToComposer(attachment) {
       set({ composerAttachment: attachment });
+    },
+
+    setComposerDraft(draft) {
+      set({ composerDraft: draft ? { ...draft, ts: Date.now() } : null });
     },
   };
 });

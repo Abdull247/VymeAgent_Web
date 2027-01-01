@@ -157,7 +157,7 @@ export function AttachmentList({
       )}
 
       {mediaTiles && media.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        <div className="no-scrollbar flex gap-2 overflow-x-auto">
           {media.map((item) => {
             const attachment = attachments.find((a) => a.id === item.id);
             if (!attachment) return null;
@@ -168,8 +168,8 @@ export function AttachmentList({
                 {...longPressProps(attachment)}
                 onClick={() => guardClick(() => setViewerIndex(mediaIndexOf(attachment)))}
                 className={cn(
-                  'relative overflow-hidden rounded-[14px] border transition active:scale-[0.99]',
-                  'h-[164px] w-[min(100%,300px)] border-white/10',
+                  'relative shrink-0 overflow-hidden rounded-[14px] border transition active:scale-[0.99]',
+                  'h-[164px] w-[240px] border-white/10',
                 )}
                 style={bubbleTone}
               >

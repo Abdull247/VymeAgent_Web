@@ -806,12 +806,14 @@ function commandPatterns(command: string): string[] {
 
 const bashTool: ToolDef = {
   name: 'Bash',
-  description: 'Runs a one-shot shell command in the workspace and returns output synchronously. Use the terminal tool instead for long-running tasks.',
+  description:
+    'Runs a one-shot shell command and returns output synchronously. Each call starts in the workspace root unless cwd is given: shell state (cd, variables) does not persist between calls. Use the terminal tool instead for long-running tasks.',
   permission: 'ask',
   parameters: {
     type: 'object',
     properties: {
       command: { type: 'string', description: 'Shell command to run' },
+      cwd: { type: 'string', description: 'Working directory for this call: an absolute path or a workspace-relative path. Defaults to the workspace root.' },
       timeout: { type: 'integer', description: 'Timeout in seconds (default 120, max 600)' },
       elevate: { type: 'boolean', description: 'Set true to request one-time user authorization when a built-in safety rule blocks the command' },
     },
@@ -836,11 +838,20 @@ const bashTool: ToolDef = {
 
 export async function runBashCommand(
   command: string,
-  args: { timeout?: unknown; elevate?: unknown },
+  args: { timeout?: unknown; elevate?: unknown; cwd?: unknown },
   ctx: Pick<ToolContext, 'emitProgress' | 'signal'> & { toolCallId?: string },
   streamToolCallId?: string,
 ): Promise<ToolResultOut> {
   if (!command.trim()) return err('command is required', 'MISSING_COMMAND');
+  let cwd = getWorkspace();
+  if (typeof args.cwd === 'string' && args.cwd.trim()) {
+    try {
+      cwd = resolveToolPath(args.cwd);
+    } catch (e) {
+      return err(`Bad cwd: ${(e as Error).message}`, 'BAD_CWD');
+    }
+    if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) return err(`cwd is not a directory: ${args.cwd}`, 'BAD_CWD');
+  }
   if (isCatastrophic(command) && args.elevate !== true) {
     return err(
       'This command looks destructive and was blocked by a built-in safety rule. If you truly need it, retry with elevate=true to ask the user for a one-time grant.',
@@ -856,7 +867,7 @@ export async function runBashCommand(
     let lastEmit = 0;
     let settled = false;
     const proc = spawn('bash', ['-lc', command], {
-      cwd: getWorkspace(),
+      cwd,
       env: { ...process.env, TERM: 'dumb', PAGER: 'cat', GIT_PAGER: 'cat' },
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -956,6 +967,7 @@ const terminalTool: ToolDef = {
     properties: {
       action: { type: 'string', description: 'start / send / read / close', enum: ['start', 'send', 'read', 'close'] },
       command: { type: 'string', description: 'Command for action=start (optional; starts an interactive shell when omitted)' },
+      cwd: { type: 'string', description: 'For action=start: working directory of the shell (absolute or workspace-relative). Defaults to the workspace root.' },
       tab_id: { type: 'string', description: 'Target terminal tab id (send/read/close)' },
       input: { type: 'string', description: 'Text input for action=send' },
       key: { type: 'string', description: 'Key to send, e.g. ctrl+c, enter, tab' },
@@ -998,7 +1010,8 @@ const terminalTool: ToolDef = {
       };
       if (action === 'start') {
         const tabId = nextAgentTabId();
-        const session = await createTerminalSession(`agent-${tabId}`, 120, 30, { cwd: getWorkspace() });
+        const startCwd = typeof args.cwd === 'string' && args.cwd.trim() ? resolveToolPath(args.cwd) : getWorkspace();
+        const session = await createTerminalSession(`agent-${tabId}`, 120, 30, { cwd: startCwd });
         AGENT_TABS.set(tabId, { session, lastRead: 0 });
         const command = str(args.command);
         if (command) {

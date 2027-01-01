@@ -25,6 +25,7 @@ Built-in connectors linked by the user. WhatsApp tools (`whatsapp_*`), YouTube t
 
 ## Current context
 - Project root: {{VYME_WORKSPACE}}
+- Shell home directory (`~` in commands): {{VYME_SHELL_HOME}}
 - Runtime: {{VYME_ENVIRONMENT}}
 
 [System] Current local time: {{VYME_DATE}}

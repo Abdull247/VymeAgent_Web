@@ -12,6 +12,7 @@ import {
   Layers,
   MoreHorizontal,
   Pencil,
+  RotateCcw,
   Square,
   StopCircle,
   Trash2,
@@ -226,14 +227,23 @@ function AssistantMetaRow({
   );
 }
 
-function UserBubble({ message }: { message: UserMessage }) {
+function UserBubble({
+  message,
+  onEdit,
+  onDelete,
+  onRewind,
+}: {
+  message: UserMessage;
+  onEdit: (message: UserMessage) => void;
+  onDelete: (message: UserMessage) => void;
+  onRewind: (message: UserMessage) => void;
+}) {
   const [actionsOpen, setActionsOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const textRef = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
 
   // Same as the mobile bubble: messages longer than 8 lines collapse behind a fade + "Show more".
   useEffect(() => {
@@ -245,15 +255,6 @@ function UserBubble({ message }: { message: UserMessage }) {
     ro.observe(el);
     return () => ro.disconnect();
   }, [message.content]);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
-    };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [menuOpen]);
 
   const copyText = () => {
     navigator.clipboard?.writeText(message.content).then(() => {
@@ -274,6 +275,7 @@ function UserBubble({ message }: { message: UserMessage }) {
         role="button"
         tabIndex={0}
         aria-label="Message options"
+        aria-busy={message.pending}
         onClick={() => {
           setMenuOpen(false);
           setActionsOpen((v) => !v);
@@ -284,7 +286,11 @@ function UserBubble({ message }: { message: UserMessage }) {
             setActionsOpen((v) => !v);
           }
         }}
-        className="max-w-[88%] cursor-pointer rounded-[26px] bg-[var(--vyme-bubble)] px-4 py-3 font-sans-app text-[16px] leading-[20px] text-[var(--vyme-bubble-fg)] shadow-sm transition-shadow active:brightness-[0.98]"
+        className={cn(
+          'max-w-[88%] cursor-pointer rounded-[26px] bg-[var(--vyme-bubble)] px-4 py-3 font-sans-app text-[16px] leading-[20px] text-[var(--vyme-bubble-fg)] shadow-sm transition-shadow active:brightness-[0.98]',
+          // A message that is still on its way to the server shows dimmed.
+          message.pending && 'opacity-60',
+        )}
       >
         <div className="relative">
           <div
@@ -323,7 +329,9 @@ function UserBubble({ message }: { message: UserMessage }) {
               actionsOpen ? 'opacity-100 delay-100' : 'opacity-0',
             )}
           >
-            <span className="px-1 font-mono-app text-[11px] text-[var(--vyme-subtle)]">{clockTime(message.createdAt)}</span>
+            <span className="px-1 font-mono-app text-[11px] text-[var(--vyme-subtle)]">
+              {message.pending ? 'Sending…' : clockTime(message.createdAt)}
+            </span>
             {message.content && (
               <button
                 type="button"
@@ -334,41 +342,92 @@ function UserBubble({ message }: { message: UserMessage }) {
                 {copied ? <Check size={13} /> : <Copy size={13} />}
               </button>
             )}
-            <div className="relative" ref={menuRef}>
-              <button
-                type="button"
-                aria-label="More options"
-                onClick={() => setMenuOpen((v) => !v)}
-                className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--vyme-muted)] hover:bg-white/10 hover:text-[var(--vyme-text)]"
-              >
-                <MoreHorizontal size={15} />
-              </button>
-              {menuOpen && (
-                <div className="absolute right-0 top-[calc(100%+4px)] z-30 w-[170px] overflow-hidden rounded-[12px] border border-[var(--vyme-border)] bg-[var(--vyme-surface)] py-1 shadow-2xl animate-pop">
-                  <button
-                    type="button"
-                    onClick={copyText}
-                    className="flex w-full items-center gap-2 px-3.5 py-2 text-left font-sans-app text-[14px] text-[var(--vyme-text)] transition hover:bg-white/[0.06]"
-                  >
-                    <Copy size={14} /> Copy message
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActionsOpen(false);
-                      setMenuOpen(false);
-                    }}
-                    className="flex w-full items-center gap-2 px-3.5 py-2 text-left font-sans-app text-[14px] text-[var(--vyme-text)] transition hover:bg-white/[0.06]"
-                  >
-                    <X size={14} /> Hide options
-                  </button>
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              aria-label="Rewind to this message"
+              title="Rewind to this message"
+              onClick={(e) => {
+                e.stopPropagation();
+                setActionsOpen(false);
+                setMenuOpen(false);
+                onRewind(message);
+              }}
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--vyme-muted)] hover:bg-white/10 hover:text-[var(--vyme-text)]"
+            >
+              <RotateCcw size={13} />
+            </button>
+            <button
+              type="button"
+              aria-label="More options"
+              onClick={() => setMenuOpen(true)}
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--vyme-muted)] hover:bg-white/10 hover:text-[var(--vyme-text)]"
+            >
+              <MoreHorizontal size={15} />
+            </button>
           </div>
         </div>
       </div>
+
+      {/* Same sheet as the mobile app: edit, copy or delete the message. */}
+      <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title="Message">
+        <div className="-mx-2 space-y-0.5">
+          <MenuRow
+            icon={<Pencil size={18} />}
+            label="Edit message"
+            onClick={() => {
+              setMenuOpen(false);
+              onEdit(message);
+            }}
+          />
+          {message.content && (
+            <MenuRow
+              icon={<Copy size={18} />}
+              label="Copy text"
+              onClick={() => {
+                setMenuOpen(false);
+                copyText();
+              }}
+            />
+          )}
+          <MenuRow
+            destructive
+            icon={<Trash2 size={18} />}
+            label="Delete message"
+            onClick={() => {
+              setMenuOpen(false);
+              setActionsOpen(false);
+              onDelete(message);
+            }}
+          />
+        </div>
+      </Sheet>
     </div>
+  );
+}
+
+function MenuRow({
+  icon,
+  label,
+  onClick,
+  destructive,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  onClick: () => void;
+  destructive?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'flex min-h-[48px] w-full items-center gap-3 rounded-[10px] px-3 text-left font-sans-app text-[16px] transition hover:bg-white/[0.06] active:bg-white/[0.09]',
+        destructive ? 'text-[#f87171]' : 'text-[var(--vyme-text)]',
+      )}
+    >
+      <span className={cn('flex h-5 w-5 shrink-0 items-center justify-center', !destructive && 'text-[var(--vyme-text-2)]')}>{icon}</span>
+      {label}
+    </button>
   );
 }
 
@@ -475,13 +534,22 @@ export const MessageList = memo(function MessageList({
   const isChat = session.appMode === 'CHAT';
   const editMessage = useStore((s) => s.editMessage);
   const deleteMessage = useStore((s) => s.deleteMessage);
-  const [editTarget, setEditTarget] = useState<AssistantMessage | null>(null);
+  const setComposerDraft = useStore((s) => s.setComposerDraft);
+  const [editTarget, setEditTarget] = useState<{ id: string; content: string } | null>(null);
   const [editText, setEditText] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<AssistantMessage | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; role: 'user' | 'assistant' } | null>(null);
 
-  const openEdit = (message: AssistantMessage) => {
+  const openEdit = (message: { id: string; content: string }) => {
     setEditText(message.content);
-    setEditTarget(message);
+    setEditTarget({ id: message.id, content: message.content });
+  };
+
+  // Rewind keeps no branch: it removes the message and every reply after it, then
+  // puts the text and attachments back in the box so the user can send again.
+  const rewindTo = (message: UserMessage) => {
+    if (message.pending) return;
+    void deleteMessage(session.id, message.id);
+    setComposerDraft({ text: message.content, attachments: message.images ?? [] });
   };
 
   // Reset manual turn overrides for a fresh turn list length change is handled by keys.
@@ -501,6 +569,20 @@ export const MessageList = memo(function MessageList({
         const manual = overrides[turn.key];
         const expanded = isChat || !hasAssistantWork ? true : manual ?? turnRunning;
         const finalAssistant = [...turn.items].reverse().find((m): m is AssistantMessage => m.role === 'assistant');
+        // Files the agent sent during this turn, newest last, each one once.
+        const turnAttachments = (() => {
+          const seen = new Set<string>();
+          const list = [];
+          for (const m of turn.items) {
+            if (m.role !== 'tool' || !m.attachments?.length) continue;
+            for (const attachment of m.attachments) {
+              if (seen.has(attachment.id)) continue;
+              seen.add(attachment.id);
+              list.push(attachment);
+            }
+          }
+          return list;
+        })();
         const showStreaming = isLast && streamingActive;
         const showStreamingHere = isLast && (running || streamingActive || retry || compaction?.status === 'started');
 
@@ -511,7 +593,14 @@ export const MessageList = memo(function MessageList({
 
         return (
           <div key={turn.key} className="animate-fade-up">
-            {turn.user && <UserBubble message={turn.user} />}
+            {turn.user && (
+              <UserBubble
+                message={turn.user}
+                onEdit={openEdit}
+                onDelete={(m) => setDeleteTarget({ id: m.id, role: 'user' })}
+                onRewind={rewindTo}
+              />
+            )}
 
             {!isChat && hasAssistantWork && (
               <button type="button" onClick={toggle} className="flex items-center gap-1.5 px-4 py-2 text-left">
@@ -576,7 +665,7 @@ export const MessageList = memo(function MessageList({
                             durationMs={duration}
                             showActions
                             onEdit={openEdit}
-                            onDelete={setDeleteTarget}
+                            onDelete={(msg) => setDeleteTarget({ id: msg.id, role: 'assistant' })}
                           />,
                         );
                       }
@@ -593,6 +682,11 @@ export const MessageList = memo(function MessageList({
               </div>
             ) : (
               <div className="space-y-0.5">
+                {turnAttachments.length > 0 && (
+                  <div className="px-4 pt-2">
+                    <AttachmentList attachments={turnAttachments} mediaTiles />
+                  </div>
+                )}
                 {finalAssistant && finalAssistant.role === 'assistant' && (
                   <>
                     {finalAssistant.content && (
@@ -608,7 +702,7 @@ export const MessageList = memo(function MessageList({
                         durationMs={duration}
                         showActions
                         onEdit={openEdit}
-                        onDelete={setDeleteTarget}
+                        onDelete={(msg) => setDeleteTarget({ id: msg.id, role: 'assistant' })}
                       />
                     )}
                   </>
@@ -742,7 +836,11 @@ export const MessageList = memo(function MessageList({
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="Delete message"
-        message="Delete this reply? This cannot be undone."
+        message={
+          deleteTarget?.role === 'user'
+            ? 'Delete this message and every reply after it? This cannot be undone.'
+            : 'Delete this reply? This cannot be undone.'
+        }
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => {
           const target = deleteTarget;

@@ -31,6 +31,46 @@ import type { DiffHunk, ToolMessage } from '@shared/types';
 import { cn, baseName, dirName } from '../lib/utils';
 import { Collapse } from './ui';
 import { AttachmentList } from './AttachmentList';
+import { MediaViewer, type MediaItem } from './MediaViewer';
+
+/** Paths of the images a `viewImage` call looks at, in the order the agent sent them. */
+function viewedImagePaths(message: ToolMessage): string[] {
+  if (message.toolName !== 'viewImage') return [];
+  const raw = message.args?.images;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
+}
+
+function imagePathSrc(filePath: string): string {
+  return `/api/attachments/raw?path=${encodeURIComponent(filePath)}`;
+}
+
+/** Image strip above the Instruction block: shows the file the agent is looking at. */
+function ViewedImages({ paths }: { paths: string[] }) {
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const items: MediaItem[] = paths.map((p, i) => ({ id: `view-${i}-${p}`, name: baseName(p), src: imagePathSrc(p), kind: 'image' }));
+  return (
+    <div>
+      <div className="mb-1 font-interface text-[11px] font-medium uppercase tracking-wide text-[var(--vyme-muted)]">Image</div>
+      <div className="no-scrollbar flex gap-2 overflow-x-auto">
+        {items.map((item, index) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setViewerIndex(index)}
+            className="relative h-[164px] w-[240px] shrink-0 overflow-hidden rounded-[14px] border border-white/10 bg-white/[0.04] transition active:scale-[0.99]"
+          >
+            <img src={item.src} alt={item.name} className="h-full w-full object-cover" draggable={false} loading="lazy" />
+            <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/70 to-transparent px-2 pt-5 pb-1.5 text-left font-interface text-[11px] text-white">
+              {item.name}
+            </span>
+          </button>
+        ))}
+      </div>
+      {viewerIndex != null && <MediaViewer items={items} startIndex={viewerIndex} onClose={() => setViewerIndex(null)} />}
+    </div>
+  );
+}
 
 export interface ParsedTransport {
   status?: string;
@@ -315,7 +355,9 @@ export function ToolRow({ message }: { message: ToolMessage }) {
   const argsText = useMemo(() => formatArgsText(message.args || {}), [message.args]);
   const hint = useMemo(() => argHint(message.args || {}), [message.args]);
   const filePath = useMemo(() => (edit ? edit.path : extractFilePath(message)), [edit, message]);
-  const hasBody = running || Boolean(edit) || Boolean(resultText) || Boolean(argsText) || Boolean(message.attachments?.length);
+  const viewed = useMemo(() => viewedImagePaths(message), [message]);
+  const hasBody =
+    running || Boolean(edit) || Boolean(resultText) || Boolean(argsText) || Boolean(message.attachments?.length) || viewed.length > 0;
   const displayLabel = running ? toolRunningLabel(message.toolName) : message.toolName;
 
   const dir = filePath ? dirName(filePath) : '';
@@ -374,6 +416,11 @@ export function ToolRow({ message }: { message: ToolMessage }) {
 
       <Collapse open={expanded && hasBody}>
         <div className="px-4 pb-3">
+          {viewed.length > 0 && (
+            <div className="pb-2">
+              <ViewedImages paths={viewed} />
+            </div>
+          )}
           {running ? (
             <>
               {message.liveOutput ? (

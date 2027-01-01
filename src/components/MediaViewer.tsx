@@ -50,11 +50,19 @@ export function downloadUrl(src: string): string {
   return `${src}${src.includes('?') ? '&' : '?'}download=1`;
 }
 
+/** Full URL the Android shell can open; relative paths need an origin there. */
+function absoluteHref(href: string): string {
+  if (href.startsWith('data:') || /^[a-z]+:/i.test(href)) return href;
+  return `${window.location.origin}${href.startsWith('/') ? '' : '/'}${href}`;
+}
+
 /** Save a file. On Android the system browser does the download; the web uses a normal link. */
 export async function downloadMedia(item: { name: string; src: string }): Promise<void> {
   const href = downloadUrl(item.src);
   if (isNativeApp() && !href.startsWith('data:')) {
-    await openExternalUrl(href);
+    // The server sends Content-Disposition: attachment, so the WebView saves the file
+    // (or opens the system file picker) instead of showing it.
+    await openExternalUrl(absoluteHref(href));
     return;
   }
   const link = document.createElement('a');
